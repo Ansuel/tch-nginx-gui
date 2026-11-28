@@ -146,10 +146,13 @@ local portAttr = {
       local wireless = proxy.get("rpc.wireless.ssid.") or {}
       local wirelessindex = content_helper.convertResultToObject("rpc.wireless.ssid.@.",wireless) or {}
       for _,v in ipairs(wirelessindex) do
-        ports[#ports+1] = v.paramindex
-		local band = v.radio and getValue("rpc.wireless.radio.@" .. v.radio .. ".supported_frequency_bands") or ""
-		local band_label = band ~= "" and ("(" .. band .. ")") or ""
-		first_column_txt[#first_column_txt+1] = (v.ssid or v.paramindex) .. band_label
+        local iface = string.untaint and string.untaint(v.paramindex) or v.paramindex
+        local radio = v.radio and (string.untaint and string.untaint(v.radio) or v.radio)
+        local band = radio and radio ~= "" and getValue("rpc.wireless.radio.@" .. radio .. ".supported_frequency_bands") or ""
+        local band_label = band ~= "" and (" (" .. band .. ")") or ""
+        local ssid = v.ssid and v.ssid ~= "" and v.ssid or iface
+        ports[#ports+1] = iface
+        first_column_txt[#first_column_txt+1] = ssid .. band_label
       end
 
 local function statsPath(port)
@@ -177,31 +180,24 @@ local param = {"rx_bytes", "tx_bytes", "rx_packets", "tx_packets", "rx_errors", 
 local gpon_param = {"BytesReceived", "BytesSent", "PacketsReceived", "PacketsSent", "ErrorsReceived", "ErrorsSent"}
 local datarows ={}
 for k,v in ipairs(ports) do
-  if k == 10 then
-    break
-  end
-  datarows[k]={}
+  local row = {}
   local base_path = statsPath(v)
   local counters = v == "gpon" and not integrated_gpon and gpon_param or param
   for column, counter in ipairs(counters) do
-    datarows[k][column + 1] = base_path .. counter
+    row[column + 1] = base_path .. counter
+  end
+  internet.getOptionalContent(row)
+  row[1] = first_column_txt[k]
+  for column = 2, 7 do
+    if row[column] == "" or row[column] == nil then row[column] = "—" end
   end
   if v == "gpon" and integrated_gpon then
-    internet.getOptionalContent(datarows[k])
-    for column = 2, 7 do
-      if datarows[k][column] == "" then datarows[k][column] = "—" end
-    end
-    datarows[k][8] = ""
+    row[8] = ""
   else
-    content_helper.getExactContent(datarows[k])
-    datarows[k][8] = ui_helper.createSimpleButton(T"Reset Stats", nil, {controls = {class = string.format("clear_network_stats_%s",v)}, button = {["data-name"] = "action", ["data-value"] = string.format("%s",v),}})
+    row[8] = ui_helper.createSimpleButton(T"Reset Stats", nil, {controls = {class = string.format("clear_network_stats_%s",v)}, button = {["data-name"] = "action", ["data-value"] = v}})
   end
+  datarows[k] = row
 end
-
-  --re-write the first column
-  for k,v in ipairs(first_column_txt) do
-    datarows[k][1] = v
-  end
 
   local full_array={}
   for i=1, 7 do

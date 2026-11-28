@@ -293,6 +293,12 @@ local namemap = {   admin_state="state",
                 }
 local staModeMap = { gnax = "11g", nax = "11n", acax = "11ac", nacax = "11n" , nac = "11n" }
 local set = function(mapping, param, value, key)
+    if param == "tx_power_overrule_reg" and value ~= "0" and value ~= "" then
+        local model = uci_helper.get_from_uci({config = "env", sectionname = "var", option = "prod_friendly_name"})
+        if type(model) == "string" and model:find("DGA4331", 1, true) then
+            return nil, "Bypassing the regulatory power rule is not supported on this gateway"
+        end
+    end
     -- Allow comma-separated channel inputs
     if param == "allowed_channels" then
         value = value:gsub(","," ")

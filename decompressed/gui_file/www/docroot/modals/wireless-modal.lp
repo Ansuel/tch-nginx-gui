@@ -736,8 +736,11 @@ local param = {
 	supported_countries = pathradio .. "supported_countries"
 }
 content_helper.getExactContent(param)
+local model = proxy.get("uci.env.var.prod_friendly_name")
+model = model and model[1] and model[1].value or ""
+local canOverrideTxPower = not model:find("DGA4331", 1, true)
 local maxTxPowerTarget = formatTxPowerTarget(param.max_target_power_adjusted)
-local canAdjustTxPower = isguest ~= "1" and not stbLimit
+local canAdjustTxPower = canOverrideTxPower and isguest ~= "1" and not stbLimit
     and isIntRemman ~= "1" and isExtRemman ~= "1"
     and validateTxPowerAdjust(param.tx_power_adjust)
 local allowed_channels = { {"auto", T"Auto"} }
@@ -836,7 +839,9 @@ local function getParamsAndValidation()
       mapParams.sgi = pathradio .. "sgi"
       mapParams.cdd = pathradio .. "cdd"
       mapParams.stbc = pathradio .. "stbc"
-	  mapParams.tx_power_overrule_reg = pathradio .. "tx_power_overrule_reg"
+	  if canOverrideTxPower then
+		  mapParams.tx_power_overrule_reg = pathradio .. "tx_power_overrule_reg"
+	  end
     end
   end
 
@@ -1331,7 +1336,9 @@ if bandsteerhelpmsg then ngx.print(ui_helper.createMessages(bandsteerhelpmsg)) e
             end
             html[#html + 1] = '</div>'
 			if isExtRemman ~= "1" and isIntRemman ~= "1" then
-				html[#html + 1] = ui_helper.createSwitch(T"Bypass Reg Domain Power Rule", "tx_power_overrule_reg", content["tx_power_overrule_reg"], advanced)
+				if canOverrideTxPower then
+					html[#html + 1] = ui_helper.createSwitch(T"Bypass Reg Domain Power Rule", "tx_power_overrule_reg", content["tx_power_overrule_reg"], advanced)
+				end
                 if canAdjustTxPower then
                     html[#html + 1] = ui_helper.createSliderSelect(T"Output Power", "tx_power_adjust", wifipower, content["tx_power_adjust"], advanced)
                 end
