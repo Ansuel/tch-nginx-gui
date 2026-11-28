@@ -173,6 +173,31 @@ else: sys.exit(1)
         self.config.update({'parental.general.enable': '0', 'dlnad.config.enabled': '0'})
         self.assertEqual(self.run_policy('sync'), [])
 
+    def test_isp_autodetect_uses_tim_acs_host_without_defaulting_to_tim(self):
+        source = POLICY.read_text()
+        start = source.index('autodetect_isp()')
+        detect = source[start:source.index('\nservice_action()', start)]
+        for enabled, user, url, expected in [
+            ('1', '', 'https://ACS.Interbusiness.it.:8443/endpoint', 'TIM'),
+            ('1', '', 'https://unrelated.example/interbusiness.it', 'Other'),
+            ('1', '', 'https://interbusiness.it.unrelated.example/', 'Other'),
+            ('1', '', 'https://interbusiness.it@unrelated.example/', 'Other'),
+            ('1', 'subscriber@tiscali.it', '', 'Tiscali'),
+            ('1', 'subscriber@tiscali.it', 'https://acs.interbusiness.it/', 'Tiscali'),
+            ('1', '', 'http://59.0.121.191:7547/', 'Fastweb'),
+            ('0', '', 'https://acs.interbusiness.it/', 'Fastweb'),
+        ]:
+            with self.subTest(enabled=enabled, user=user, url=url):
+                config = self.base / 'config.json'
+                config.write_text(json.dumps({
+                    'network.wan.username': user, 'cwmpd.cwmpd_config.acs_url': url,
+                    'modgui.var.isp_autodetect': enabled, 'modgui.var.isp': 'Fastweb',
+                }))
+                result = subprocess.run(['sh'], input='logecho() { :; }\n' + detect + '\nautodetect_isp\n',
+                                        env=self.env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(config.read_text())['modgui.var.isp'], expected)
+
     def test_gui_and_boot_entry_points_reach_the_policy(self):
         rules = FILES / 'usr/share/transformer/commitapply'
         for filename, command in [('uci_parental.ca', 'parental'), ('uci_dlnad.ca', 'dlna'),

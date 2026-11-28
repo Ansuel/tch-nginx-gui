@@ -378,8 +378,19 @@ setup_ISP() {
 autodetect_isp() { #Detect ISP based on cwmp or wan settings (Italian only)
   if [ "$(uci -q get modgui.var.isp_autodetect)" = "1" ]; then
     logecho "Detecting ISP and cleanup..."
+    local ppp_user cwmp_url acs_host tim_acs=0
     ppp_user=$(uci -q get network.wan.username)
     cwmp_url=$(uci -q get cwmpd.cwmpd_config.acs_url)
+    case "$cwmp_url" in
+      http://*|https://*)
+        acs_host=${cwmp_url#*://}
+        acs_host=${acs_host%%[/?#]*}
+        acs_host=${acs_host##*@}
+        acs_host=${acs_host%%:*}
+        acs_host=$(printf '%s' "${acs_host%.}" | tr '[:upper:]' '[:lower:]')
+        case "$acs_host" in interbusiness.it|*.interbusiness.it) tim_acs=1 ;; esac
+        ;;
+    esac
     if echo "$ppp_user" | grep -q "alice" ||
       echo "$ppp_user" | grep -q "agcombo" ||
       echo "$ppp_user" | grep -q "unica" ||
@@ -389,6 +400,8 @@ autodetect_isp() { #Detect ISP based on cwmp or wan settings (Italian only)
     elif echo "$ppp_user" | grep -q "tiscali.it" || #acs tiscali is preconfigured
       echo "$cwmp_url" | grep -q "tiscali.it"; then #on tiscali firmware only
       uci set modgui.var.isp="Tiscali"
+    elif [ "$tim_acs" = "1" ]; then
+      uci set modgui.var.isp="TIM"
     elif echo "$cwmp_url" | grep -q "59.0.121.191"; then #on fastweb firmware only
       uci set modgui.var.isp="Fastweb"
     else
@@ -516,8 +529,8 @@ sync_services() {
 isp_helper() {
   purge_telemetry
   purge_default_services
-  if [ "$1" = "refresh" ]; then
-    autodetect_isp
+  if [ "$1" = "refresh" ] || [ "$1" = "apply-isp" ]; then
+    autodetect_isp || return 1
     setup_ISP "$(uci get -q modgui.var.isp)" || return 1
   elif [ "$1" = "force" ]; then
     setup_ISP "$(uci get -q modgui.var.isp)" || return 1
@@ -626,11 +639,11 @@ cwmp)
 samba)
   apply_samba_service "$2"
   ;;
-refresh | setup | force)
+  refresh | apply-isp | setup | force)
   isp_helper "$1" "$2"
   ;;
 *)
-  echo "usage: refresh, force, setup ISP_NAME, cwmp, samba [reload|restart], parental, dlna, isp, gre, pnp or sync" 1>&2
+    echo "usage: refresh, apply-isp, force, setup ISP_NAME, cwmp, samba [reload|restart], parental, dlna, isp, gre, pnp or sync" 1>&2
   return 1
   ;;
 esac

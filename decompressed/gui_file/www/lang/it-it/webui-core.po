@@ -485,6 +485,9 @@ msgstr "Connesso"
 msgid "Connected Devices"
 msgstr "Dispositivi connessi"
 
+msgid "Connected Devices:"
+msgstr "Dispositivi connessi:"
+
 msgid "Connecting"
 msgstr "Connessione"
 
@@ -4496,6 +4499,12 @@ msgstr "Indirizzo MAC Agent EasyMesh"
 
 msgid "EasyMesh Configuration"
 msgstr "Configurazione EasyMesh"
+
+msgid "EasyMesh Info"
+msgstr "Informazioni EasyMesh"
+
+msgid "EasyMesh Topology"
+msgstr "Topologia EasyMesh"
 
 msgid "EasyMesh Services"
 msgstr "Servizi EasyMesh"

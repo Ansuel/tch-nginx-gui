@@ -2127,8 +2127,18 @@ function confirmationDialogue(t, e) {
 		});
 	}
 	function setModalContent(modal, url, content) {
+		var diagnosticsTab = "#diagnostics-network-tab";
+		var diagnosticsBody = content.find(diagnosticsTab).addBack(diagnosticsTab).length &&
+			modal.find(diagnosticsTab).closest(".modal-body");
+		var keepScroll = diagnosticsBody && diagnosticsBody.length;
+		var bodyScroll = keepScroll && diagnosticsBody.scrollTop();
+		var modalScroll = keepScroll && modal.scrollTop();
 		modal.triggerHandler("tch:modal-content-replacing");
 		modal.data("tch-modal-url", url).empty().append(content);
+		if (keepScroll) {
+			modal.find(diagnosticsTab).closest(".modal-body").scrollTop(bodyScroll);
+			modal.scrollTop(modalScroll);
+		}
 	}
 	function modalRefreshUrl() {
 		return $(".modal form").attr("action") || $(".modal").data("tch-modal-url");
@@ -2250,7 +2260,7 @@ function confirmationDialogue(t, e) {
 		e = modalRefreshUrl(),
 		i = $(".modal-body").scrollTop();
 		n(e, t, function () {
-			i && $(".modal-body").scrollTop(i)
+			i && !$("#diagnostics-network-tab").length && $(".modal-body").scrollTop(i)
 		})
 	}
 	function a() {
@@ -2474,7 +2484,7 @@ function confirmationDialogue(t, e) {
 		var t = modalRefreshUrl(),
 		e = $(".modal-body").scrollTop();
 		n(t, function () {
-			$(".modal-body").scrollTop(e)
+			if (!$("#diagnostics-network-tab").length) $(".modal-body").scrollTop(e)
 		})
 	}),
 	$(document).on("click", "div[data-value='CONNECT']", function () {

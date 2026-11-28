@@ -659,18 +659,19 @@ end
 
 local function getValidateBandSteerPeerFields(value, object, key)
     local state = object.ap_enabled
-    local bandsteer_enabled
+    local bandsteer_enabled = object.band_steer_enabled
+    if bandsteer_enabled ~= "0" and bandsteer_enabled ~= "1" then
+        return true
+    end
+    -- An unchanged switch in a stale form must preserve the current setting.
+    if bandsteer_enabled == object.band_steer_previous then
+        bandsteer_enabled = (value ~= "" and value ~= "off") and "1" or "0"
+    end
     if isguest ~= "1" then
         state  = object.admin_state
     end
-    if session:retrieve("bs_check_action") == "TRUE" then
-        session:store("bs_check_action", "")
-        bandsteer_enabled = proxy.get("uci.wireless.wifi-ap.@ap0.bandsteer_id")[1].value
-    else
-        bandsteer_enabled = object.band_steer_enabled
-    end
 
-    if "bs0" == bandsteer_enabled or bandsteer_enabled == "1" then
+    if bandsteer_enabled == "1" then
         if "table" ~= type(state) and "1" ~= state then --bandsteer enabled, network disabled
             return true
         elseif "" ~= object.bsid and "off" ~= object.bsid then
@@ -709,7 +710,7 @@ local function getValidateBandSteerPeerFields(value, object, key)
                 end
             end
         end
-    elseif object.band_steer_enabled then --to disable bandsteer
+    else
         return disableBandSteer(object)
     end
 
@@ -950,18 +951,6 @@ if native_channelwidth and content["requested_channel_width"] then
         and content["requested_channel_width"] == "20/40/80" then
         content["requested_channel_width"] = "auto"
     end
-end
-
-if ngx.req.get_method() == "POST" and ngx.req.get_post_args().action == "bs_check" then
-    local postargs = ngx.req.get_post_args()
-	if not multiap_credential and (content["ssid"] ~= postargs.ssidName or content["security"] ~= postargs.security or content["wpa_psk"] ~= postargs.wpa_psk) then
-	session:store("bs_check_action", "TRUE")
-    proxy.set("uci.wireless.wifi-ap.@ap0.bandsteer_id", "off")
-	proxy.set("uci.wireless.wifi-ap.@ap1.bandsteer_id", "off")
-	proxy.apply()
-	end
-	ngx.print('{ "success":"true" }')
-	ngx.exit(ngx.HTTP_OK)
 end
 
 -- Process POST query
@@ -1559,6 +1548,7 @@ end
         if isBaseIface(curiface) then
             html[#html + 1] = ui_helper.createAlertBlock(T"Detecting a Wi-Fi client's capabilities and monitoring its interfaces, Band Steering actively guides the client to the more suitable Wi-Fi band.", bssecclass)
             html[#html + 1] = ui_helper.createSwitch(T"Band Steering Enabled", "band_steer_enabled", tostring(band_steer_enabled), bssecclass)
+            html[#html + 1] = format('<input type="hidden" name="band_steer_previous" value="%s">', band_steer_enabled)
             html[#html + 1] = ui_helper.createAlertBlock(T"Band Steering works only if 2.4 GHz and 5 GHz have the same configuration. By enabling the Band Steering, the 2.4 GHz network settings will be propagated on 5 GHz settings", bssecclass)
             html[#html + 1] = ui_helper.createSliderSelect(T"2.4 GHz Band Steering Threshold", "rssi_threshold", bandsteer_rssi_threshold, content_rssi["rssi_threshold"], bssecclass)
             html[#html + 1] = ui_helper.createAlertBlock(T"If a wireless device reports this gateway's 2.4 GHz signal strength is above this threshold, the gateway will ask the device to test the 5 GHz band . Please see 5 GHz section for additional parameter.", bssecclass)
@@ -2098,27 +2088,6 @@ $(document).ready(function() {\
         $(\'option[value="wpa2"]\').hide();\
         $(\'option[value="wpa"]\').hide();\
     }\
-});\
-\
-$("#save-config").click(function(){\
-	var params = [];\
-	params.push({\
-	name : "ssidName",\
-	value : $("#ssid").val()\
-	},{\
-	name : "wpa_psk",\
-	value : $("#wpa_psk").val()\
-	},{\
-	name : "security",\
-	value : $("#security").val()\
-	},{\
-	name : "CSRFtoken",\
-	value :$("meta[name=CSRFtoken]").attr("content")\
-	},{\
-	name : "action",\
-	value: "bs_check"\
-	});\
-	$.post("modals/wireless-modal.lp",params);\
 });\
 \
 $(\'input[id="band_steer_enabled"]\').on("click", function(){\

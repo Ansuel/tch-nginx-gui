@@ -11,6 +11,7 @@ local function readInitOrders(name)
         local key, value = line:match("^%s*(%u+)%s*=%s*[\"']?(%d+)")
         if key == "START" and orders.start == "" then orders.start = value end
         if key == "STOP" and orders.stop == "" then orders.stop = value end
+        if orders.start ~= "" and orders.stop ~= "" then break end
     end
     file:close()
     return orders
