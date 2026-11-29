@@ -43,36 +43,61 @@ uci() {
                 self.assertEqual(result.stderr, '')
                 self.assertEqual(result.stdout.strip(), 'phone' if voice == 'empty' else '')
 
-    def test_dnsmasq_anonymous_section_is_renamed_without_duplicate(self):
+    def test_dnsmasq_migration_preserves_and_repairs_pool_bindings(self):
         function = NETWORK[NETWORK.index('check_dnsmasq_name() {'):NETWORK.index('update_dhcp_config()')]
         harness = r'''
 logecho() { :; }
 restart_dnsmasq=0
 uci() {
     [ "$1" != -q ] || shift
-    [ "$2" != -q ] || set -- "$1" "$3"
+    [ "$1" != -X ] || shift
     case "$1:$2" in
-        get:dhcp.dnsmasq) [ "$LAYOUT" = named ] && echo dnsmasq ;;
-        'get:dhcp.@dnsmasq[0]') [ "$LAYOUT" = anonymous ] && echo dnsmasq ;;
+        get:dhcp.dnsmasq) [ "$LAYOUT" = named ] || [ "$LAYOUT" = both ] || return 1; echo dnsmasq ;;
+        get:dhcp.dnsmasq_lan) [ "$LAYOUT" = factory ] || [ "$LAYOUT" = both ] || return 1; echo dnsmasq ;;
+        'get:dhcp.@dnsmasq[0]')
+            [ "$LAYOUT" = anonymous ] || [ "$LAYOUT" = factory ] || return 1
+            echo dnsmasq ;;
+        rename:dhcp.dnsmasq_lan=dnsmasq)
+            [ "$LAYOUT" = factory ] || return 99
+            LAYOUT=named; echo rename-lan ;;
         'rename:dhcp.@dnsmasq[0]=dnsmasq')
-            [ "$LAYOUT" = anonymous ] || return 99
-            LAYOUT=named; echo rename ;;
+            [ "$LAYOUT" = anonymous ] || { echo wrong-section >&2; return 99; }
+            LAYOUT=named; echo rename-anonymous ;;
         set:dhcp.dnsmasq=dnsmasq)
             [ "$LAYOUT" = missing ] || { echo duplicate >&2; return 99; }
             LAYOUT=named; echo create ;;
+        show:dhcp)
+            printf "dhcp.lan.instance='%s'\n" "$LAN_INSTANCE"
+            printf "dhcp.guest.instance='dnsmasq_guest'\n" ;;
+        set:dhcp.lan.instance=dnsmasq) LAN_INSTANCE=dnsmasq; echo bind-lan ;;
         *) echo "Unexpected UCI call: $*" >&2; return 99 ;;
     esac
 }
 '''
-        for layout, expected in [('anonymous', 'rename'), ('named', ''), ('missing', 'create')]:
-            with self.subTest(layout=layout):
+        cases = [
+            ('anonymous', '', ['rename-anonymous']),
+            ('missing', '', ['create']),
+            ('factory', 'dnsmasq_lan', ['rename-lan', 'bind-lan']),
+            ('named', 'dnsmasq_lan', ['bind-lan']),
+            ('named', 'dnsmasq', []),
+            ('named', 'custom', []),
+            ('both', 'dnsmasq_lan', []),
+        ]
+        for layout, instance, expected in cases:
+            with self.subTest(layout=layout, instance=instance):
                 result = subprocess.run(
-                    ['sh', '-c', 'LAYOUT=$1\n' + harness + function +
-                     '\ncheck_dnsmasq_name\ncheck_dnsmasq_name', 'test', layout],
+                    ['sh', '-c', 'LAYOUT=$1\nLAN_INSTANCE=$2\n' + harness + function + '''
+check_dnsmasq_name || exit 1
+echo restart=$restart_dnsmasq
+restart_dnsmasq=0
+check_dnsmasq_name || exit 1
+echo restart=$restart_dnsmasq
+''', 'test', layout, instance],
                     text=True, capture_output=True, timeout=5)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr, '')
-                self.assertEqual(result.stdout.strip(), expected)
+                self.assertEqual(result.stdout.splitlines(),
+                                 expected + [f'restart={int(bool(expected))}', 'restart=0'])
         self.assertLess(NETWORK.index('\ncheck_dnsmasq_name '), NETWORK.index('\ncheck_isp_config\n'))
 
 

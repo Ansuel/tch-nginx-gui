@@ -165,23 +165,27 @@ fix_dns_dhcp_bug() {
 }
 
 check_dnsmasq_name() {
+  local dnsmasq_type binding
   logecho "Checking and fixing dnsmasq daemon naming..."
-  # Rename the factory anonymous section before creating a new one. Creating
-  # the named section first leaves a duplicate and can make rename fail.
-  if ! uci -q get dhcp.dnsmasq >/dev/null &&
-    uci -q get 'dhcp.@dnsmasq[0]' >/dev/null; then
-    uci rename 'dhcp.@dnsmasq[0]=dnsmasq' || return 1
+  dnsmasq_type="$(uci -q get dhcp.dnsmasq)"
+
+  if [ "$dnsmasq_type" != dnsmasq ]; then
+    if [ -z "$dnsmasq_type" ] && [ "$(uci -q get dhcp.dnsmasq_lan)" = dnsmasq ]; then
+      uci rename dhcp.dnsmasq_lan=dnsmasq || return 1
+    elif [ -z "$dnsmasq_type" ] && uci -q get 'dhcp.@dnsmasq[0]' >/dev/null; then
+      uci rename 'dhcp.@dnsmasq[0]=dnsmasq' || return 1
+    else
+      uci set dhcp.dnsmasq=dnsmasq || return 1
+    fi
     restart_dnsmasq=1
   fi
-  #Checks what the dnsmasq daemon is referred to in the config file
-  if [ "$(uci get -q dhcp.dnsmasq)" ]; then
-    if [ "$(uci get -q dhcp.dnsmasq)" != "dnsmasq" ]; then
-      uci set dhcp.dnsmasq=dnsmasq
+
+  # Update bindings after a rename, including installations already migrated.
+  if [ "$(uci -q get dhcp.dnsmasq_lan)" != dnsmasq ]; then
+    for binding in $(uci -q -X show dhcp | sed -n "s/^\(dhcp\.[^.]*\.instance\)='dnsmasq_lan'$/\1/p"); do
+      uci set "$binding=dnsmasq" || return 1
       restart_dnsmasq=1
-    fi
-  else
-    uci set dhcp.dnsmasq=dnsmasq
-    restart_dnsmasq=1
+    done
   fi
 }
 
