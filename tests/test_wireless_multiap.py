@@ -11,6 +11,43 @@ RUNTIMES = list(filter(None, (shutil.which('lua'), shutil.which('luajit'))))
 
 class WirelessMultiAP(unittest.TestCase):
     @unittest.skipUnless(RUNTIMES, 'Lua required')
+    def test_legacy_band_steering_saves_only_the_form_action(self):
+        modal = (GUI / 'www/docroot/modals/wireless-modal.lp').read_text()
+        self.assertNotIn('bs_check', modal)
+        start = modal.index('local function getValidateBandSteerPeerFields(')
+        end = modal.index('\nend', start) + len('\nend')
+        code = r'''
+local isguest, curiface = '0', 'wl0'
+local function T(value) return value end
+local function isBaseIface() return true end
+local bandsteer_helper = {getBandSteerId=function() return 'bs0' end}
+local proxy = {get=function() return {} end}
+local disabled = 0
+local function disableBandSteer(object)
+  disabled = disabled + 1
+  object.bsid, object.bspeerid = 'off', 'off'
+  return true
+end
+''' + modal[start:end] + r'''
+local function edit(current, shown, requested)
+  local config = {bsid=current, bspeerid=current, band_steer_previous=shown,
+                  band_steer_enabled=requested, admin_state='1', security='wpa2-psk',
+                  bspeer_security_mode='wpa2-psk', wpa_psk='new-key', ssid='new-ssid'}
+  assert(getValidateBandSteerPeerFields(current, config))
+  return config
+end
+assert(edit('bs0', '0', '0').bspifacessid == 'new-ssid')
+assert(disabled == 0)
+assert(edit('bs0', '1', '0').bspeerid == 'off' and disabled == 1)
+assert(edit('off', '0', '1').bspeerid == 'bs0')
+assert(edit('bs0', nil, nil).bspeerid == 'bs0' and disabled == 1)
+'''
+        for runtime in RUNTIMES:
+            with self.subTest(runtime=runtime):
+                result = subprocess.run([runtime, '-'], input=code, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(RUNTIMES, 'Lua required')
     def test_managed_save_skips_legacy_bandsteer_thresholds(self):
         modal = (GUI / 'www/docroot/modals/wireless-modal.lp').read_text()
         start = modal.index('  if content["action"] == "SAVE"')

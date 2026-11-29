@@ -4,8 +4,8 @@
 gettext.textdomain('webui-core')
 
 local proxy = require("datamodel")
+local content_helper = require("web.content_helper")
 local ui_helper = require("web.ui_helper")
-local post_helper = require("web.post_helper")
 
 local function valid_init(name)
 	if type(name) ~= "string" or not name:match("^[%w_.%-]+$") then
@@ -136,7 +136,27 @@ local init_filter = function(data)
 	return true
 end
 
-local init_data, sipnet_helpmsg = post_helper.handleTableQuery(init_columns, init_options, init_filter)
+-- List only the fields rendered here. The running state is fetched on demand
+-- by the status action because checking it spawns an init script.
+local paths = {}
+local init_params = {"name", "start_order", "stop_order", "active"}
+for _, entry in ipairs(proxy.getPN(init_options.basepath, true) or {}) do
+	local path = string.untaint(entry.path)
+	for _, param in ipairs(init_params) do
+		paths[#paths + 1] = path .. param
+	end
+end
+local results = #paths > 0 and proxy.get(paths, false) or {}
+local init_data = {}
+for _, entry in ipairs(content_helper.convertResultToObject(init_options.basepath, results, init_options.sorted)) do
+	if entry.name and entry.start_order and init_filter(entry) then
+		local row = {}
+		for _, column in ipairs(init_columns) do
+			row[#row + 1] = entry[column.param] or ""
+		end
+		init_data[#init_data + 1] = row
+	end
+end
 
   ngx.print('\
 ');  ngx.print(ui_helper.createHeader(T"Management", false, false) ); ngx.print('\

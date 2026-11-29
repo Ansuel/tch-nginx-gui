@@ -70,4 +70,29 @@ count = 1;
 handler({target: {}});
 assert.strictEqual(requests, 3);
 assert.strictEqual(reloads, 3);
-console.log('Card refresh: 20 table cases and asynchronous target/reset/fallback checks passed');
+// Preserve the position at the moment a diagnostic response is rendered.
+const contentStart = source.indexOf('\tfunction setModalContent(');
+const replaceModal = eval('(' + source.slice(contentStart, source.indexOf('\n\tfunction modalRefreshUrl', contentStart)).trim() + ')');
+let bodyTop = 245, modalTop = 90, hasDiagnostics = true;
+const diagnosticsBody = {length: 1, scrollTop(value) {
+  if (value !== undefined) bodyTop = value;
+  return bodyTop;
+}};
+const modal = {
+  find: () => ({closest: () => diagnosticsBody}),
+  triggerHandler() {},
+  data() { return this; },
+  empty() { bodyTop = modalTop = 0; return this; },
+  append() { return this; },
+  scrollTop(value) {
+    if (value !== undefined) modalTop = value;
+    return modalTop;
+  },
+};
+const contents = {find: () => ({addBack: () => ({length: Number(hasDiagnostics)})})};
+replaceModal(modal, '/modals/diagnostics-network-modal.lp', contents);
+assert.deepStrictEqual([bodyTop, modalTop], [245, 90]);
+hasDiagnostics = false;
+replaceModal(modal, '/modals/system-init-modal.lp', contents);
+assert.deepStrictEqual([bodyTop, modalTop], [0, 0]);
+console.log('Card refresh, recovery and diagnostic scroll checks passed');

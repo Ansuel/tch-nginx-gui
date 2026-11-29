@@ -9,6 +9,35 @@ LUA = shutil.which('luajit') or shutil.which('lua')
 
 @unittest.skipUnless(LUA, 'Lua required')
 class GponDiagnostics(unittest.TestCase):
+    def test_network_table_includes_all_ports_and_distinguishes_missing_counters(self):
+        source = (ROOT / 'www/docroot/modals/diagnostics-network-modal.lp').read_text()
+        rows = source[source.index('local param = {"rx_bytes"'):source.index('  local full_array={}')]
+        result = subprocess.run([LUA, '-'], input=r'''
+local ports, first_column_txt = {}, {}
+for i = 1, 10 do
+    ports[i], first_column_txt[i] = 'wl' .. i, 'SSID ' .. i
+end
+ports[11], first_column_txt[11] = 'gpon', 'GPON'
+local integrated_gpon = true
+local function statsPath(port)
+    return port .. '.'
+end
+local internet = {getOptionalContent = function(row)
+    assert(row[1] == nil and row[2]:match('%.rx_bytes$'))
+    row[2], row[3], row[4], row[5], row[6], row[7] = '0', '', nil, '42', '1', '0'
+end}
+local T = function(s) return s end
+local ui_helper = {createSimpleButton = function(_, _, options)
+    return options.button['data-value']
+end}
+''' + rows + r'''
+assert(#datarows == 11)
+assert(datarows[10][1] == 'SSID 10' and datarows[10][8] == 'wl10')
+assert(datarows[10][2] == '0' and datarows[10][3] == '—' and datarows[10][4] == '—')
+assert(datarows[11][1] == 'GPON' and datarows[11][8] == '')
+''', text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_broadband_byte_units_on_load_and_ajax_refresh(self):
         result = subprocess.run([LUA, '-', str(ROOT)], input=r'''
 local render = assert(loadfile(arg[1] .. '/www/snippets/broadband-gpon.lp'))

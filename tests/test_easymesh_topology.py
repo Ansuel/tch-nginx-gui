@@ -22,6 +22,7 @@ local nativePath = 'uci.fastweb.topology_events.@topology_events.back_up_events.
 package.preload['web.content_helper'] = function() return {
   addListContent = function(content, paths)
     assert(paths.events == nativePath)
+      if records == false then error('native history unavailable') end
     content.events = records
   end,
 } end
@@ -31,7 +32,12 @@ local data = {
   invalid = {time='2025-01-09 09:00:32'},
 }
 package.preload.dkjson = function() return {decode=function(value) return data[value] end} end
-package.preload.topology_history = function() return {read=function() return recorded end} end
+package.preload.topology_history = function()
+  return {read=function()
+    if recorded == false then error('local history unavailable') end
+    return recorded
+  end}
+end
 package.preload['web.web'] = function() return {html_escape=function(value)
   return (value:gsub('<', '&lt;'):gsub('>', '&gt;'))
 end} end
@@ -60,6 +66,11 @@ html = render(nil)
 assert(html:find('00:11:22:33:44:55 · Backhaul changed · Ethernet → 5GHz (AA:BB:CC:DD:EE:FF)', 1, true))
 assert(render({}):find('Ethernet → 5GHz', 1, true))
 assert(not render({'first'}):find('Ethernet → 5GHz', 1, true))
+recorded[1].before = {link='Ethernet'}
+recorded[1].after = {parent='AA:BB:CC:DD:EE:FF'}
+assert(render(false):find('Ethernet → AA:BB:CC:DD:EE:FF', 1, true))
+recorded = false
+assert(render(false) == '')
 ''')
 
     def test_history_polls_only_topology_fields_and_skips_partial_snapshots(self):

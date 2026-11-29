@@ -255,16 +255,17 @@ ledfw_extract() {
   fi
 }
 
-
-# DGA4331: bypassing the regulatory domain power rule sends the gateway into a
-# boot loop. Turn it back off if it is stored in the config.
-heal_reg_bypass_4331() {
-  local section
-  for section in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)\.tx_power_overrule_reg='1'.*/\1/p"); do
-    logecho "Disabling unsupported regulatory power bypass on $section"
-    uci set wireless."$section".tx_power_overrule_reg='0'
-    uci commit wireless
+disable_unsupported_wifi_power_bypass() {
+  # Clear the saved bypass on DGA4331 upgrades before the radio uses it again.
+  local section changed=0
+  for section in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)\.tx_power_overrule_reg='1'$/\1/p"); do
+    if uci set "wireless.$section.tx_power_overrule_reg=0"; then
+      changed=1
+    fi
   done
+  if [ "$changed" = "1" ]; then
+    uci commit wireless
+  fi
 }
 
 ledfw_rework_TG788() {
@@ -380,8 +381,10 @@ uci commit modgui
 [ -z "${device_type##*DGA4130*}" ] && ledfw_extract "DGA"
 [ -z "${device_type##*DGA4132*}" ] && ledfw_extract "DGA"
 [ -z "${device_type##*DGA4131*}" ] && ledfw_extract "DGA4131"
-[ -z "${device_type##*DGA4331*}" ] && ledfw_extract "DGA4331"
-[ -z "${device_type##*DGA4331*}" ] && heal_reg_bypass_4331
+if [ -z "${device_type##*DGA4331*}" ]; then
+  disable_unsupported_wifi_power_bypass
+  ledfw_extract "DGA4331"
+fi
 [ -z "${device_type##*TG788*}" ] && ledfw_extract "TG788"
 [ -z "${device_type##*TG788*}" ] && ledfw_rework_TG788
 [ -z "${device_type##*TG789*}" ] && ledfw_extract "TG789"

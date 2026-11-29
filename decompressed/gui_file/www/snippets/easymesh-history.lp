@@ -29,7 +29,8 @@ if #events == 0 then
     }
     local function link(device)
         if type(device) ~= "table" then return "—" end
-        local kind, parent = tostring(device.link or ""), tostring(device.parent or "")
+        local kind = type(device.link) == "string" and device.link or ""
+        local parent = type(device.parent) == "string" and device.parent or ""
         if parent == "" then return kind ~= "" and kind or "—" end
         if kind == "" then return parent end
         return kind .. " (" .. parent .. ")"

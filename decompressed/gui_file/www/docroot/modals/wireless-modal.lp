@@ -791,21 +791,19 @@ end
 
 local function getValidateBandSteerPeerFields(value, object, key)
     local state = object.ap_enabled
-    local bandsteer_enabled
+    local bandsteer_enabled = object.band_steer_enabled
+    if bandsteer_enabled ~= "0" and bandsteer_enabled ~= "1" then
+        return true
+    end
+    -- An unchanged switch in a stale form must preserve the current setting.
+    if bandsteer_enabled == object.band_steer_previous then
+        bandsteer_enabled = (value ~= "" and value ~= "off") and "1" or "0"
+    end
     if isguest ~= "1" then
         state  = object.admin_state
     end
-    bandsteer_enabled = object.band_steer_enabled
-    if bandsteer_enabled and legacyBandSteerWasOn ~= nil then
-        local previous = ngx.req.get_post_args().band_steer_previous
-        if not isBandSteerToggled(untaint(bandsteer_enabled), previous, legacyBandSteerWasOn) then
-            -- switch untouched: keep the current state, and do not rewrite it when off
-            if not legacyBandSteerWasOn then return true end
-            bandsteer_enabled = "1"
-        end
-    end
 
-    if "bs0" == bandsteer_enabled or bandsteer_enabled == "1" then
+    if bandsteer_enabled == "1" then
         if "table" ~= type(state) and "1" ~= state then --bandsteer enabled, network disabled
             return true
         elseif "" ~= object.bsid and "off" ~= object.bsid then
@@ -844,7 +842,7 @@ local function getValidateBandSteerPeerFields(value, object, key)
                 end
             end
         end
-    elseif bandsteer_enabled then --to disable bandsteer
+    else
         return disableBandSteer(object)
     end
 
@@ -871,13 +869,11 @@ local param = {
 	supported_countries = pathradio .. "supported_countries"
 }
 content_helper.getExactContent(param)
-
--- Bypassing the regulatory power rule or adjusting tx power puts the DGA4331 in a boot loop
-local friendlyName = proxy.get("uci.env.var.prod_friendly_name")
-local regBypassSupported = not (friendlyName and friendlyName[1] and match(friendlyName[1].value or "", "4331"))
-
+local model = proxy.get("uci.env.var.prod_friendly_name")
+model = model and model[1] and model[1].value or ""
+local canOverrideTxPower = not model:find("DGA4331", 1, true)
 local maxTxPowerTarget = formatTxPowerTarget(param.max_target_power_adjusted)
-local canAdjustTxPower = regBypassSupported and isguest ~= "1" and not stbLimit
+local canAdjustTxPower = canOverrideTxPower and isguest ~= "1" and not stbLimit
     and isIntRemman ~= "1" and isExtRemman ~= "1"
     and validateTxPowerAdjust(param.tx_power_adjust)
 local allowed_channels = { {"auto", T"Auto"} }
@@ -976,7 +972,9 @@ local function getParamsAndValidation()
       mapParams.sgi = pathradio .. "sgi"
       mapParams.cdd = pathradio .. "cdd"
       mapParams.stbc = pathradio .. "stbc"
-	  if regBypassSupported then mapParams.tx_power_overrule_reg = pathradio .. "tx_power_overrule_reg" end
+	  if canOverrideTxPower then
+		  mapParams.tx_power_overrule_reg = pathradio .. "tx_power_overrule_reg"
+	  end
     end
   end
 
@@ -1491,7 +1489,7 @@ if bandsteerhelpmsg then ngx.print(ui_helper.createMessages(bandsteerhelpmsg)) e
             end
             html[#html + 1] = '</div>'
 			if isExtRemman ~= "1" and isIntRemman ~= "1" then
-				if regBypassSupported then
+				if canOverrideTxPower then
 					html[#html + 1] = ui_helper.createSwitch(T"Bypass Reg Domain Power Rule", "tx_power_overrule_reg", content["tx_power_overrule_reg"], advanced)
 				end
                 if canAdjustTxPower then
@@ -1714,7 +1712,7 @@ end
         if isBaseIface(curiface) then
             html[#html + 1] = ui_helper.createAlertBlock(T"Detecting a Wi-Fi client's capabilities and monitoring its interfaces, Band Steering actively guides the client to the more suitable Wi-Fi band.", bssecclass)
             html[#html + 1] = ui_helper.createSwitch(T"Band Steering Enabled", "band_steer_enabled", tostring(band_steer_enabled), bssecclass)
-            html[#html + 1] = format('<input type="hidden" name="band_steer_previous" value="%s">', band_steer_enabled == "1" and "1" or "0")
+            html[#html + 1] = format('<input type="hidden" name="band_steer_previous" value="%s">', band_steer_enabled)
             html[#html + 1] = ui_helper.createAlertBlock(T"Band Steering works only if 2.4 GHz and 5 GHz have the same configuration. By enabling the Band Steering, the 2.4 GHz network settings will be propagated on 5 GHz settings", bssecclass)
             if multiap_credential then
                 html[#html + 1] = ui_helper.createAlertBlock(T"EasyMesh is active. Turn Band Steering off and save to give the 5 GHz network its own name and password, then edit it in the 5 GHz tab.", bssecclass)
