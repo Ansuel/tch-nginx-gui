@@ -302,12 +302,32 @@ local function getQosClassifyDSCP(value, object, key)
         return ok, msg
     end
 
-    object[key] = {value}
+    -- An empty list clears the UCI option instead of writing an empty DSCP entry.
+    object[key] = value == "" and {} or {value}
+    return true
+end
+
+local validateLabel = gVIES(options_labeltarget)
+local function validateClassifyLabel(value)
+    local valid, msg = validateLabel(value)
+    if not valid then
+        return nil, msg
+    end
+    local label = proxy.get(uci_label_path .. "@" .. untaint(value) .. ".")
+    if not label then
+        return nil, T"Could not read the selected QoS label."
+    end
+    for _, setting in ipairs(label) do
+        if (setting.param == "tos" or setting.param == "dscp" or setting.param == "pcp")
+            and setting.value ~= "" then
+            return nil, T"Choose a label without TOS, DSCP or PCP remarking for a classification rule."
+        end
+    end
     return true
 end
 
 local classify_valid = {
-    target = gVIES(options_labeltarget),
+    target = validateClassifyLabel,
     qosClassifyProto = gVIES(options_proto),
 	qosClassifyDSCP = getQosClassifyDSCP,
     qosClassifySrcHost = gOV(vSII, validateEmptyString),
