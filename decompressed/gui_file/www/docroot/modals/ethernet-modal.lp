@@ -1219,6 +1219,41 @@ if lease_in_subnet then
     sleases_data, sleases_helpmsg = post_helper.handleTableQuery(sleases_columns, sleases_options, sleases_filter, nil, sleases_valid)
 end
 
+local dns_record_columns = {
+    {
+        header = T"Hostname",
+        name = "dns_record_name",
+        param = "name",
+        type = "text",
+        attr = { input = { class = "span3", maxlength = "253" } },
+    },
+    {
+        header = T"IP address",
+        name = "dns_record_ip",
+        param = "ip",
+        type = "text",
+        attr = { input = { class = "span3", maxlength = "45" } },
+    },
+}
+local dns_record_options = {
+    tableid = "local-dns-records",
+    basepath = "uci.dhcp.domain.@.",
+    createMsg = T"Add local DNS record",
+    sorted = "name",
+    objectName = "local_dns_" .. post_helper.getRandomKey(),
+    addNamedObject = true,
+}
+local dns_record_data, dns_record_helpmsg
+if curintf == "lan" then
+    dns_record_data, dns_record_helpmsg = post_helper.handleTableQuery(
+        dns_record_columns, dns_record_options, nil, nil, {
+            dns_record_name = post_helper.getAndValidation(
+                post_helper.getValidateStringLengthInRange(1, 253),
+                post_helper.validateStringIsDomainName),
+            dns_record_ip = post_helper.validateStringIsIP,
+        })
+end
+
 local inUseFlag = false
 if lease_in_subnet and ngx.var.request_method == "POST" then
   local post_data = ngx.req.get_post_args()
@@ -1419,6 +1454,11 @@ end
 ngx.print('\
           </fieldset>\
           ');
+if dns_record_data then
+    ngx.print("<fieldset><legend>", T"Local DNS records", "</legend>",
+        ui_helper.createTable(dns_record_columns, dns_record_data, dns_record_options, nil, dns_record_helpmsg),
+        "</fieldset>")
+end
 -- Do not display the navlist on the list if only 1 lan interface
 if #lan_intfs > 1 then
     ngx.print('\

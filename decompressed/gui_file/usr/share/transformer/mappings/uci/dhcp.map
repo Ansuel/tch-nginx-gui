@@ -51,6 +51,13 @@ local dhcp_host = {
 
 mapper("uci_1to1").registerNamedMultiMap(dhcp_host)
 
+-- uci.dhcp.domain.{i}
+mapper("uci_1to1").registerNamedMultiMap({
+    config = config_dhcp,
+    type = "domain",
+    options = { "name", "ip" },
+})
+
 -- uci.dhcp.classifier.{i}
 local dhcp_classifier = {
     config = config_dhcp,
