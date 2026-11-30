@@ -14,6 +14,60 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "decompressed/gui_file/usr/share
 
 class SpeedtestTerminal(unittest.TestCase):
     @unittest.skipUnless(shutil.which("lua"), "Lua required")
+    def test_extensions_modal_shows_only_completed_metrics(self):
+        modal = SCRIPTS.parents[3] / "www/docroot/modals/applications-modal.lp"
+        harness = r'''
+T = function(text) return text end
+gettext = {textdomain = function() end}
+ngx = {var = {host = "gateway.test"}, req = {get_method = function() return "GET" end},
+    print = function(value) io.write(type(value) == "table" and table.concat(value) or value) end}
+package.preload.datamodel = function() return {get = function(path)
+    return {{value = path:find("CPUtype") and "armv7" or "19.4"}}
+end} end
+package.preload["web.content_helper"] = function() return {getExactContent = function(params)
+    for key in pairs(params) do params[key] = arg[3] end
+end} end
+package.preload["web.ui_helper"] = function()
+    return setmetatable({}, {__index = function() return function() return "" end end})
+end
+local open = io.open
+io.open = function(path)
+    if path == "/tmp/speedtest-result.txt" then return open(arg[2]) end
+end
+io.popen = function() return {read = function() return "0" end, close = function() end} end
+dofile(arg[1])
+'''
+        progress = (
+            b"Server: " + b"x" * 8192 + b"<unsafe>\n"
+            b"Idle Latency:     3.75 ms (jitter: 2.90ms)\r\n"
+            b"\rDownload: 15.40 Mbps [=>] 15%\rDownload: 713.00 Mbps (data used: 1.3 GB)\n"
+            b"\rUpload: 12.00 Mbps [=>] 12%"
+        )
+        completed = (
+            progress + b"\rUpload: 375.43 Mbps (data used: 591.8 MB)\n"
+            b"Packet Loss: 0.0%\nResult URL: https://example.test/result\n"
+        )
+        cases = ((None, "1", False), (progress, "1", False),
+                 (completed, "0", False), (completed, "1", True))
+        for log, installed, show_result in cases:
+            with self.subTest(installed=installed, show_result=show_result), tempfile.TemporaryDirectory() as directory:
+                result_file = Path(directory) / "speedtest-result.txt"
+                if log is not None:
+                    result_file.write_bytes(log)
+                result = subprocess.run(
+                    ["lua", "-", str(modal), str(result_file), installed], input=harness,
+                    capture_output=True, text=True, check=True, timeout=10,
+                )
+                self.assertEqual('class="application-speedtest-result"' in result.stdout, show_result)
+                for text in ("15.40 Mbps", "12.00 Mbps", "data used:", "Result URL:", "unsafe", "<pre"):
+                    self.assertNotIn(text, result.stdout)
+                if show_result:
+                    self.assertIn(
+                        "Download: 713.00 Mbps<br/>Upload: 375.43 Mbps<br/>"
+                        "Idle Latency: 3.75 ms<br/>Packet Loss: 0.0%</p>", result.stdout,
+                    )
+
+    @unittest.skipUnless(shutil.which("lua"), "Lua required")
     def test_terminal_progress_rendering(self):
         result = subprocess.run(
             ["lua", "-"], cwd=SCRIPTS.parents[5],

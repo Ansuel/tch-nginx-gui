@@ -162,6 +162,43 @@ end
 local function escape_html(value)
 	return (value or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"):gsub("'", "&#39;")
 end
+local function speedtest_summary()
+	local file = io.open("/tmp/speedtest-result.txt", "r")
+	if not file then
+		return nil
+	end
+	local metrics = {}
+	for line in file:lines() do
+		for row in line:gmatch("[^\r]+") do
+			local label, value, unit, suffix = row:match("^%s*([%a ]-):%s*(%d+%.?%d*)%s*(%S+)%s*(.-)%s*$")
+			if value and #value <= 12 then
+				if (label == "Download" or label == "Upload") and unit == "Mbps"
+					and (suffix == "" or suffix:match("^%(data used:")) then
+					metrics[label] = value .. " Mbps"
+				elseif label == "Idle Latency" and unit == "ms" then
+					metrics.latency = value .. " ms"
+				elseif label == "Packet Loss" and unit == "%" and suffix == "" then
+					metrics.loss = value .. "%"
+				end
+			end
+		end
+	end
+	file:close()
+	if not (metrics.Download and metrics.Upload) then
+		return nil
+	end
+	local summary = {
+		T"Download" .. ": " .. metrics.Download,
+		T"Upload" .. ": " .. metrics.Upload,
+	}
+	if metrics.latency then
+		summary[#summary+1] = T"Idle Latency" .. ": " .. metrics.latency
+	end
+	if metrics.loss then
+		summary[#summary+1] = T"Packet Loss" .. ": " .. metrics.loss
+	end
+	return '<p class="application-speedtest-result">' .. table.concat(summary, "<br/>") .. '</p>'
+end
 
 -- Read the filesystem used by the installers, not the inactive firmware bank.
 local has_posix, posix = pcall(require, "tch.posix")
@@ -224,7 +261,7 @@ local function append_app_status(state_key, title)
 	html[#html+1] = "</div>"
 end
 
-local function append_extension_card(state_key, app, title, description, link, can_run, result)
+local function append_extension_card(state_key, app, title, description, link, can_run, summary)
 	html[#html+1] = '<div class="application-card">'
 	html[#html+1] = "<fieldset>"
 	html[#html+1] = '<legend>' .. title .. '</legend>'
@@ -233,8 +270,8 @@ local function append_extension_card(state_key, app, title, description, link, c
 	if link then
 		html[#html+1] = T"Webui on: " .. '<a target="_blank" href="' .. link .. '">' .. link .. "</a><br/>"
 	end
-	if result and result ~= "" then
-		html[#html+1] = '<pre style="white-space:pre-wrap;max-height:12rem;overflow:auto;">' .. escape_html(result) .. '</pre>'
+	if summary then
+		html[#html+1] = summary
 	end
 	html[#html+1] = "<br/>"
 	if mapParams[state_key] == "1" then
@@ -389,17 +426,6 @@ if StateParams["rsyncd_application"] ~= nil then
 end
 
 if StateParams["speedtest_application"] ~= nil then
-	local speedtest_result = ""
-	local speedtest_file = io.open("/tmp/speedtest-result.txt", "r")
-	if speedtest_file then
-		speedtest_result = speedtest_file:read("*all") or ""
-		speedtest_file:close()
-		-- Keep only the latest version of lines rewritten by CLI progress.
-		speedtest_result = speedtest_result:gsub("\r\n", "\n"):gsub("[^\r\n]*\r", "")
-		if #speedtest_result > 4096 then
-			speedtest_result = speedtest_result:sub(-4096)
-		end
-	end
 	append_extension_card(
 		"speedtest_application",
 		"speedtest",
@@ -407,7 +433,7 @@ if StateParams["speedtest_application"] ~= nil then
 		T"Runs an internet speed test on this ARM gateway. Select Start to view live progress and results in the terminal window.",
 		nil,
 		true,
-		speedtest_result
+		mapParams.speedtest_application == "1" and speedtest_summary()
 	)
 end
 
