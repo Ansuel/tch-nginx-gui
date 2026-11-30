@@ -185,13 +185,14 @@ assert(table.concat(html):find('6.00 Mbps', 1, true))
 assert(#writes == 0)
 '''.replace('CARD', repr(str(ROOT / 'www/cards/snippets/002_broadband_xdsl.lp'))))
 
-    def test_ppp_ipv6_roundtrip_preserves_username_without_isp_realm(self):
+    def test_ppp_ipv6_roundtrip_switches_only_automatic_isp_usernames(self):
         for protocol in ('pppoe', 'pppoa', 'dhcp'):
             source = (ROOT / f'www/snippets/internet-{protocol}-routed.lp').read_text()
             start = source.index('local function IPv6andUsername(')
             validator = source[start:source.index('\nend', start) + 4]
             with self.subTest(protocol=protocol):
                 self.run_lua('''
+local internethelper = helper
 local getValue = helper.getValue
 local function vB(v) return v == '0' or v == '1' end
 ''' + validator + '''
@@ -206,9 +207,25 @@ end
 local count = #writes
 assert(IPv6andUsername('1') and #writes == count)
 assert(not IPv6andUsername('invalid') and #writes == count)
-values['uci.env.var.ppp_realm_ipv4'] = 'isp-specific-user'
+values['uci.env.var.ppp_realm_ipv4'] = 'isp-v4'
+values['uci.env.var.ppp_realm_ipv6'] = 'isp-v6'
 assert(IPv6andUsername('0'))
-assert(values['uci.network.interface.@wan.username'] == 'isp-specific-user')
+assert(values['uci.network.interface.@wan.username'] == 'customer@example.net')
+
+values['uci.network.interface.@wan.username'] = 'isp-v4'
+values['uci.network.interface.@wan.ipv6'] = '0'
+assert(IPv6andUsername('1', {uci_wan_username = 'new-customer@example.net'}))
+assert(values['uci.network.interface.@wan.username'] == 'isp-v4')
+assert(IPv6andUsername('1'))
+assert(values['uci.network.interface.@wan.username'] == 'isp-v6')
+values['uci.network.interface.@wan.ipv6'] = '1'
+assert(IPv6andUsername('0'))
+assert(values['uci.network.interface.@wan.username'] == 'isp-v4')
+
+values['uci.modgui.var.ppp_realm_ipv6'] = 'tim-v6'
+values['uci.network.interface.@wan.ipv6'] = '0'
+assert(IPv6andUsername('1'))
+assert(values['uci.network.interface.@wan.username'] == 'tim-v6')
 ''')
 
     def test_mtu_protocol_ipv6_and_underlying_link_limits(self):

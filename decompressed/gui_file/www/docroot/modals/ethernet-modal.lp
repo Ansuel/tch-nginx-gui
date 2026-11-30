@@ -232,8 +232,10 @@ end
 local IP6assign = "uci.network.interface.@" .. curintf .. ".ip6assign"
 
 local function setupIpv6TIM(active)
-	local envIPv6 = proxy.get("uci.modgui.var.ppp_realm_ipv6")[1].value or nil
-    local envIPv4 = proxy.get("uci.modgui.var.ppp_realm_ipv4")[1].value or nil
+	local username = require("internethelper").getPppUsernameForIPv6(active)
+	if active and not username then
+		return
+	end
 	local pppuser = "uci.network.interface.@wan.username"
 	local wan_voip_path = "uci.network.interface.@wan_voip."
 	local wan_path = "uci.network.interface.@wan."
@@ -252,7 +254,7 @@ local function setupIpv6TIM(active)
 		end
 		local index = proxy.add("uci.firewall.zone.@wan.network.")
 		proxy.set("uci.firewall.zone.@wan.network.".."@".."index.value","wan_voip")
-		proxy.set(pppuser, envIPv6)
+		proxy.set(pppuser, username)
 	else
 		for i,v in ipairs(proxy.getPN("uci.firewall.zone.@wan.network.", true)) do
 			local value = proxy.get(v.path.."value")
@@ -263,7 +265,9 @@ local function setupIpv6TIM(active)
 		for i,v in ipairs(proxy.getPN("uci.mmpbxrvsipnet.network.", true)) do
 			proxy.set(v.path.."interface", "wan")
 		end
-		proxy.set(pppuser, envIPv4)
+		if username then
+			proxy.set(pppuser, username)
+		end
 		proxy.del(wan_voip_path)
 	end
 end
