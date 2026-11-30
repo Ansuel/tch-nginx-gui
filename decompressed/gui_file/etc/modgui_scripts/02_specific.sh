@@ -268,6 +268,27 @@ disable_unsupported_wifi_power_bypass() {
   fi
 }
 
+remove_stale_guest_wep_keys() {
+  local section mode changed=0
+  for section in $(uci -q -X show wireless | sed -n 's/^wireless\.\([[:alnum:]_]*\)=wifi-ap$/\1/p'); do
+    [ "$(uci -q get "wireless.$section.ap_isolation")" = "1" ] || continue
+    mode="$(uci -q get "wireless.$section.security_mode")" || continue
+    case "$mode" in
+      wpa*|owe|none)
+        if uci -q delete "wireless.$section.wep_key"; then
+          changed=1
+        fi
+        ;;
+    esac
+  done
+  if [ "$changed" = "1" ] && uci commit wireless; then
+    logecho "Removed stale WEP keys from guest Wi-Fi access points"
+    if [ -x /etc/init.d/hostapd ] && pidof hostapd >/dev/null; then
+      /etc/init.d/hostapd reload && ubus send config '{"reload":"wireless"}'
+    fi
+  fi
+}
+
 ledfw_rework_TG788() {
   if [ ! "$(uci get -q button.info)" ] || [ "$(uci get -q button.info)" = "BTN_3" ]; then
     logecho "Setting up status (wifi) button..."
@@ -378,6 +399,7 @@ esac
 
 uci commit modgui
 
+remove_stale_guest_wep_keys
 [ -z "${device_type##*DGA4130*}" ] && ledfw_extract "DGA"
 [ -z "${device_type##*DGA4132*}" ] && ledfw_extract "DGA"
 [ -z "${device_type##*DGA4131*}" ] && ledfw_extract "DGA4131"

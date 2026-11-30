@@ -12,6 +12,53 @@ LUA = shutil.which('luajit') or shutil.which('lua')
 
 @unittest.skipUnless(LUA, 'Lua required')
 class WirelessModal(unittest.TestCase):
+    def test_guest_security_clears_only_unused_wep_keys(self):
+        mapping = GUI / 'usr/share/transformer/mappings/rpc/wireless.ap.security.map'
+        result = subprocess.run([LUA, '-', str(mapping)], input=r'''
+local security, deleted
+local accessPoints = {
+  ap2 = {ap_isolation = "1", wep_key = "stale"},
+  ap3 = {ap_isolation = "1", wep_key = ""},
+  ap4 = {ap_isolation = "1"},
+  ap0 = {ap_isolation = "0", wep_key = "keep"},
+}
+local uci = {
+  getall_from_uci = function(binding) return accessPoints[binding.sectionname] end,
+  get_from_uci = function(binding) return "" end,
+  set_on_uci = function(binding, value)
+    if binding.config == "wireless" then
+      accessPoints[binding.sectionname][binding.option] = value
+    end
+  end,
+  delete_on_uci = function(binding)
+    assert(binding.config == "wireless" and binding.option == "wep_key")
+    accessPoints[binding.sectionname].wep_key = nil
+    deleted = (deleted or 0) + 1
+  end,
+}
+package.loaded.modgui = {getRightLoggerModule = function()
+  return {new = function() return {} end}
+end}
+function mapper(name)
+  if name == "ubus" then return {connect = function() return {} end} end
+  assert(name == "ucihelper")
+  return uci
+end
+register = function(mapping) security = mapping end
+assert(loadfile(arg[1]))()
+
+security.set(nil, "mode", "wep", "ap2")
+assert(accessPoints.ap2.wep_key == "stale")
+security.set(nil, "mode", "wpa2-psk", "ap2")
+security.set(nil, "mode", "none", "ap3")
+security.set(nil, "mode", "wpa3-psk", "ap4")
+security.set(nil, "mode", "wpa2-psk", "ap0")
+security.set(nil, "mode", "wpa2-psk", "ap2")
+assert(deleted == 2 and accessPoints.ap2.wep_key == nil and accessPoints.ap3.wep_key == nil)
+assert(accessPoints.ap2.security_mode == "wpa2-psk" and accessPoints.ap0.wep_key == "keep")
+''', text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_power_bypass_rpc_is_blocked_only_on_dga4331(self):
         mapping = GUI / 'usr/share/transformer/mappings/rpc/wireless.radio.map'
         result = subprocess.run([LUA, '-', str(mapping)], input=r'''

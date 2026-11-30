@@ -85,6 +85,15 @@ local set = function(mapping, param, value, key)
     end
   end
   if param == "mode" then
+    -- Older hostapd builds validate the WEP option even in WPA mode.
+    if value:match("^wpa") or value == "owe" or value == "none" then
+      local binding = {config = "wireless", sectionname = key}
+      local ap = uci_helper.getall_from_uci(binding)
+      if ap and ap.ap_isolation == "1" and ap.wep_key ~= nil then
+        binding.option = "wep_key"
+        uci_helper.delete_on_uci(binding, commitapply)
+      end
+    end
     if value == "wpa3-psk" then
       local wpsVal = uci_helper.get_from_uci({config = "wireless", sectionname = key, option = "wps_state"}) or "0"
       uci_helper.set_on_uci({ config = "system", sectionname = key , option = "last_state"}, wpsVal, commitapply)

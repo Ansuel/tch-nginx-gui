@@ -20,6 +20,9 @@ local uci = {
     pending[b.config][b.sectionname][b.option] = v
     return true
   end,
+  getall_from_uci = function(b)
+    return section(b.config, b.sectionname)
+  end,
   foreach_on_uci = function(b, callback)
     for name,s in pairs(db[b.config]) do
       if s['.type'] == (b.sectiontype or b.sectionname) then
