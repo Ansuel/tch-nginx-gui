@@ -71,6 +71,12 @@
   end
 
   local ok_em, em_helper = pcall(require, "easymesh_helper")
+  if ok_em and em_helper.booster_available and em_helper.booster_available() and not em_helper.is_supported() then
+    local lp = require("web.lp")
+    lp.setpath("/www/snippets/")
+    lp.include("easymesh-booster-setup.lp")
+    return
+  end
   if ok_em and em_helper and ((ngx.req.get_uri_args and ngx.req.get_uri_args().setup == "1") or
     (em_helper.is_available and em_helper.is_available() and not em_helper.is_supported())) then
     local lp = require("web.lp")

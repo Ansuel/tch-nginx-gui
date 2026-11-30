@@ -1,0 +1,64 @@
+#!/bin/sh /etc/rc.common
+
+START=99
+STOP=10
+USE_PROCD=1
+
+start_service() {
+    local enabled controller bridge uplink ap_iface radio_iface channel opclass power
+    local manufacturer model apply backend helper binary
+    config_load easymesh_agent
+    config_get_bool enabled agent enabled 0
+    [ "$enabled" = 1 ] || return 0
+
+    for binary in /usr/bin/multiap_agent /usr/sbin/multiap_agent /usr/bin/multiap_controller /usr/sbin/multiap_controller; do
+        if [ -x "$binary" ]; then
+            logger -t easymesh-agent "Native MultiAP is present at $binary"
+            return 1
+        fi
+    done
+
+    config_get controller agent controller
+    config_get bridge agent bridge br-lan
+    config_get uplink agent uplink
+    config_get ap_iface agent ap_iface
+    config_get radio_iface agent radio_iface "$ap_iface"
+    config_get channel agent channel
+    config_get opclass agent operating_class
+    config_get power agent tx_power
+    config_get manufacturer agent manufacturer "Unknown vendor"
+    config_get model agent model
+    if [ -z "$model" ] && [ -r /tmp/sysinfo/model ]; then
+        IFS= read -r model < /tmp/sysinfo/model
+    fi
+    config_get_bool apply agent apply 0
+    config_get backend agent backend technicolor-uci
+    if [ "$apply" = 1 ]; then
+        if [ "$backend" = technicolor-uci ]; then
+            helper=/usr/libexec/easymesh-apply
+            "$helper" "$ap_iface" "$bridge" --check || return 1
+        else
+            helper="$backend"
+            case "$helper" in
+                /*) [ -x "$helper" ] || return 1 ;;
+                *) return 1 ;;
+            esac
+        fi
+    fi
+
+    binary=/usr/sbin/easymesh-agent
+    set -- -c "$controller" -b "$bridge" -u "$uplink" -a "$ap_iface" -r "$radio_iface" \
+        -C "$channel" -O "$opclass" -P "$power" -m "$manufacturer" -M "${model:-EasyMesh}"
+    [ "$apply" = 0 ] || set -- "$@" -x "$helper"
+    "$binary" -n "$@" || return 1
+
+    procd_open_instance
+    procd_set_param command "$binary" "$@"
+    procd_set_param respawn 3600 5 5
+    procd_set_param stderr 1
+    procd_close_instance
+}
+
+service_triggers() {
+    procd_add_reload_trigger easymesh_agent
+}

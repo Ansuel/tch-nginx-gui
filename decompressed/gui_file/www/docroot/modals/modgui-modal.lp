@@ -727,7 +727,7 @@ local card_titles = {
         wanservices = T"WAN Services", firewall = T"Firewall", qos = T"QoS",
         asterisk = T"Asterisk PBX", telephony = T"Telephony", diagnostics = T"Diagnostics",
         extensions = T"Extensions", assistance = T"Assistance", lte = T"Mobile",
-        usermgr = T"Management", contentsharing = T"Content Sharing", printersharing = T"Printer Sharing",
+    usermgr = T"Management", contentsharing = T"Sharing",
         parental = T"Parental Controls", iproutes = T"IP Extras", tod = T"Time of Day",
         relaysetup = T"Relay Setup", eco = T"Eco Settings", cwmpconf = T"CWMP",
         system = T"System Extras", system_resources = T"System resources",

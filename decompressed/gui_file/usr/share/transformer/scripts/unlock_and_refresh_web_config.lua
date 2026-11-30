@@ -169,7 +169,6 @@ local card_check_rule = {
 	{ name = 'lte_card', card = '010_lte.lp', modal = 'ltemodal' },
 	{ name = 'usermgr_card', card = '011_usermgr.lp', modal = 'usermgrmodal' },
 	{ name = 'contentsharing_card', card = '012_contentsharing.lp', modal = 'contentsharing' },
-	{ name = 'printersharing_card', card = '012_printersharing.lp', modal = 'printersharing' },
 	{ name = 'parental_card', card = '013_parental.lp', modal = 'parentalmodal' },
 	{ name = 'iproutes_card', card = '015_iproutes.lp', modal = 'iproutesmodal' },
 	{ name = 'tod_card', card = '015_tod.lp', modal = 'todmodal' },

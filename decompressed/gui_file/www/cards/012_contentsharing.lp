@@ -1,7 +1,5 @@
 --pretranslated: do not change this file
  
-local istainted = string.istainted
-
 -- Enable localization
 gettext.textdomain('webui-contentsharing')
 
@@ -10,11 +8,20 @@ local proxy = require("datamodel")
 local ui_helper = require("web.ui_helper")
 local attributes = { light = {}, span = {} }
 local content_helper = require("web.content_helper")
-local format, find, sub, match = string.format, string.find, string.sub, string.match
+local sub, match = string.sub, string.match
 local session = ngx.ctx.session
 local modalPath = nil
+local printer_state
+if session:hasAccess("/modals/printersharing-modal.lp") then
+  local result = proxy.get("uci.printersharing.config.enabled")
+  if result and result[1] then
+    printer_state = result[1].value
+  end
+end
 if session:hasAccess("/modals/contentsharing-modal.lp") then
-    modalPath = "/modals/contentsharing-modal.lp"
+  modalPath = "/modals/contentsharing-modal.lp"
+elseif printer_state ~= nil then
+  modalPath = "/modals/printersharing-modal.lp"
 end
 local content = {}
 
@@ -68,7 +75,7 @@ local usb_sys_content = content_helper.getMatchedContent(usb_sys_path)
 local usbtab = {}
 for i, v in ipairs(usb_sys_content) do
         local basepath = match(v["__path"], "sys%.usb%.device%.([^%.]+)")
-        usb_partition = content_helper.getMatchedContent("sys.usb.device."..basepath..".partition.")
+  local usb_partition = content_helper.getMatchedContent("sys.usb.device."..basepath..".partition.")
         local check = 0
         for _,y in ipairs(usb_partition) do
                 if y["FileSystem"] then
@@ -85,7 +92,7 @@ end
 \
 <div class="span3">\
 	<div class="smallcard" data-aos="zoom-in" data-aos-anchor-placement="center-bottom" data-aos-easing="ease-in-back">\
-		');  ngx.print(ui_helper.createCardHeader(T"Content Sharing", modalPath, nil, nil) ); ngx.print('\
+		');  gettext.textdomain("webui-core"); ngx.print(ui_helper.createCardHeader(T"Sharing", modalPath) ); ngx.print('\
 		<div class="content card_bg" data-bg-text="&#xf07c;">\
 		<div class="divtable">\
 			');  
@@ -100,7 +107,26 @@ end
 					attributes.span.id = "Dlna_Enabled"
 					tinsert(html, ui_helper.createSimpleLight(content["dlna_enabled"], dlnastate, attributes,"fa fa-folder"))
 				end
-                                for i,v in pairs(usbtab) do
+  if printer_state ~= nil then
+    gettext.textdomain("webui-printersharing")
+    local status = printer_state == "1" and T"Printer sharing enabled" or T"Printer sharing disabled"
+    tinsert(html, ui_helper.createSimpleLight(printer_state, status, nil, "fa-print"))
+    local seen = {}
+    for _, entry in ipairs(proxy.get(usb_sys_path) or {}) do
+      if entry.param == "bInterfaceClass" and entry.value == "07" then
+        local index = match(entry.path, "^sys%.usb%.device%.(%d+)%.interface%.%d+%.$")
+        if index and not seen[index] then
+          seen[index] = true
+          local path = usb_sys_path .. index .. "."
+          local printer = { product = path .. "product", manufacturer = path .. "manufacturer" }
+          content_helper.getExactContent(printer)
+          tinsert(html, ui_helper.createSimpleLight("1", printer.product .. " - " .. printer.manufacturer))
+        end
+      end
+    end
+  end
+
+  for i,v in pairs(usbtab) do
                                         tinsert(html, ui_helper.createSimpleLight(nil, v.value, { light = { class = v.usbcon } }))
                                 end
 				ngx.print(html)

@@ -8,9 +8,20 @@ if not (ok_em and easymesh_helper and easymesh_helper.is_supported and easymesh_
     if ok_em and easymesh_helper.is_available and easymesh_helper.is_available() then
       local ui = require("web.ui_helper")
       local path = "/modals/easy-mesh-configuration.lp"
-      if not ngx.ctx.session:hasAccess("/modals/easy-mesh-configuration.lp") then return end
+      if not ngx.ctx.session:hasAccess(path) then return end
+      local state, label = "0", T"Native setup available"
+      if easymesh_helper.booster_available and easymesh_helper.booster_available() then
+        local status = easymesh_helper.booster_status()
+        if status.running then
+          state, label = "1", T"Ethernet booster running"
+        elseif status.enabled == "1" then
+          label = T"Ethernet booster stopped"
+        else
+          label = T"Ethernet booster setup available"
+        end
+      end
       ngx.print('<div class="span3"><div class="smallcard">', ui.createCardHeader(T"EasyMesh", path),
-        '<div class="content">', ui.createSimpleLight("0", T"Native setup available"), '</div></div></div>')
+        '<div class="content">', ui.createSimpleLight(state, label), '</div></div></div>')
     end
     return
 end

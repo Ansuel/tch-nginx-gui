@@ -703,69 +703,50 @@ end
 
 -- This function will validate the Modem IP Address and check for
 -- Valid IP Format, Limited Broadcast Address, Public IP Range, Multicast Address Range
+local function getInterfaceParameter(path)
+    local result = proxy.get(path)
+    return result and result[1] and result[1].value
+end
+
 local function validateGWIP(value, object, key)
-    local val, errmsg = aIPV(value, object, key)
-    local post_data = ngx.req.get_post_args()
-    if not val then
+    local valid, errmsg = aIPV(value, object, key)
+    if not valid then
         return nil, errmsg
     end
-
     local ip = ipv42num(value)
-    --<NG-100782
-    if isNonPublicIPRange(ip) then
-        local ipvalue = post_helper.validateStringIsIP(value) and ipv42num(value)
-        local ipmask = post_data["localdevmask"]
-        local ipnetmask = post_helper.validateStringIsIP(ipmask) and ipv42num(ipmask)
+    if not isNonPublicIPRange(ip) then
+        return nil, T"Public IP Range should not be used"
+    end
+    local mask = object.localdevmask
+    if not mask or not vIP4N(mask) then
+        -- The netmask field reports its own validation error.
+        return true
+    end
+    local netmask = ipv42num(mask)
+    local network = bit.band(ip, netmask)
+    local broadcast = bit.bor(network, bit.bnot(netmask))
 
-        local ipnetwork, ipmaxvalue
-        if ipvalue and ipnetmask then
-            ipnetwork = bit.band(ipvalue, ipnetmask)
-            ipmaxvalue = bit.bor(ipnetwork, bit.bnot(ipnetmask))
-        end
-        --NG-100782>
-        for _,intf in pairs(all_intfs) do
-            if intf.paramindex ~= curintf then
-                local ipaddr = proxy.get("uci.network.interface.@" .. intf.paramindex .. ".ipaddr")[1].value
-                local mask = proxy.get("uci.network.interface.@" .. intf.paramindex .. ".netmask")[1].value
-                local baseip = post_helper.validateStringIsIP(ipaddr) and ipv42num(ipaddr)
-                local netmask = post_helper.validateStringIsIP(mask) and ipv42num(mask)
-                local sfplocalip = proxy.get("uci.network.interface.@"..sfpintf..".ipaddr")
-
-                if sfplocalip and sfplocalip[1].value then
-                    sfplocalip = sfplocalip[1].value
-                end
-
-                local network, ipmax
-                if baseip and netmask then
-                    network = bit.band(baseip, netmask)
-                    ipmax = bit.bor(network, bit.bnot(netmask))
-                end
-
-                if network and ipmax then
-                    if ip == sfplocalip then
-                        return nil, T"Gateway IP should not be in SFP interface IP Range, change that first"
-                    end
-                    if ip >= network and ip <= ipmax then
-                        if intf.name ~= "" then
-                            return nil, T"Gateway IP should not be in " .. intf.name .. T" IP Range"
-                        else
-                            return nil, T"Gateway IP should not be in " .. intf.paramindex .. T" IP Range"
+    for _, intf in ipairs(all_intfs) do
+        if intf.paramindex ~= curintf then
+            local path = "uci.network.interface.@" .. intf.paramindex .. "."
+            local other_ip = ipv42num(getInterfaceParameter(path .. "ipaddr") or "")
+            local other_mask = ipv42num(getInterfaceParameter(path .. "netmask") or "")
+            if other_ip and other_mask then
+                local other_network = bit.band(other_ip, other_mask)
+                local other_broadcast = bit.bor(other_network, bit.bnot(other_mask))
+                if network <= other_broadcast and other_network <= broadcast then
+                    local up = getInterfaceParameter("rpc.network.interface.@" .. intf.paramindex .. ".up")
+                    -- A manually disabled and inactive interface has no route to overlap.
+                    if getInterfaceParameter(path .. "auto") ~= "0" or up ~= "0" then
+                        local name = intf.name and intf.name ~= "" and intf.name or intf.paramindex
+                        if ip >= other_network and ip <= other_broadcast then
+                            return nil, format(T"Gateway IP overlaps the %s subnet.", name)
                         end
+                        return nil, "[netmask] " .. format(T"LAN subnet overlaps the %s subnet.", name)
                     end
-                    --<NG-100782
-                    if ipnetwork <= network and network <= ipmaxvalue then
-                        if intf.name ~= "" then
-                            return nil, T"The IP address is part of the "..intf.name.." IP Range"
-                        else
-                            return nil, T"The IP address is part of the "..intf.paramindex.." IP Range"
-                        end
-                    end
-                    --NG-100782>
                 end
             end
         end
-    else
-        return nil, T"Public IP Range should not be used"
     end
     return true
 end
@@ -876,7 +857,7 @@ local function validatedhcpIgnore(value, object, key)
 end
 
 local mapValid = {
-    domainName = post_helper.validateNonEmptyString,
+    domainName = post_helper.getOptionalValidation(post_helper.validateStringIsDomainName),
     localdevIP = validateGWIP,
     --localIPv6 = validateIPv6,
     dnsServer = validateDNS,
@@ -949,11 +930,13 @@ if post_action == "SAVE" and post_data.domainName ~= nil then
     mapValid.defaultDomain = derivedDomainValue
     mapValid.defaultDomainLocal = derivedDomainValue
     mapValid.domainName = function(value, object)
-        local valid, msg = post_helper.validateStringIsDomainName(value)
-        if not valid then
-            return nil, msg
+        if value ~= "" then
+            local valid, msg = post_helper.validateStringIsDomainName(value)
+            if not valid then
+                return nil, msg
+            end
         end
-        local local_domain = "/" .. value .. "/"
+        local local_domain = value == "" and "" or "/" .. value .. "/"
         object.domainLocal = local_domain
         if mapParams.defaultDomain then
             object.defaultDomain = value
@@ -1219,6 +1202,41 @@ if lease_in_subnet then
     sleases_data, sleases_helpmsg = post_helper.handleTableQuery(sleases_columns, sleases_options, sleases_filter, nil, sleases_valid)
 end
 
+local dns_record_columns = {
+    {
+        header = T"Hostname",
+        name = "dns_record_name",
+        param = "name",
+        type = "text",
+        attr = { input = { class = "span3", maxlength = "253" } },
+    },
+    {
+        header = T"IP address",
+        name = "dns_record_ip",
+        param = "ip",
+        type = "text",
+        attr = { input = { class = "span3", maxlength = "45" } },
+    },
+}
+local dns_record_options = {
+    tableid = "local-dns-records",
+    basepath = "uci.dhcp.domain.@.",
+    createMsg = T"Add local DNS record",
+    sorted = "name",
+    objectName = "local_dns_" .. post_helper.getRandomKey(),
+    addNamedObject = true,
+}
+local dns_record_data, dns_record_helpmsg
+if curintf == "lan" then
+    dns_record_data, dns_record_helpmsg = post_helper.handleTableQuery(
+        dns_record_columns, dns_record_options, nil, nil, {
+            dns_record_name = post_helper.getAndValidation(
+                post_helper.getValidateStringLengthInRange(1, 253),
+                post_helper.validateStringIsDomainName),
+            dns_record_ip = post_helper.validateStringIsIP,
+        })
+end
+
 local inUseFlag = false
 if lease_in_subnet and ngx.var.request_method == "POST" then
   local post_data = ngx.req.get_post_args()
@@ -1419,6 +1437,11 @@ end
 ngx.print('\
           </fieldset>\
           ');
+if dns_record_data then
+    ngx.print("<fieldset><legend>", T"Local DNS records", "</legend>",
+        ui_helper.createTable(dns_record_columns, dns_record_data, dns_record_options, nil, dns_record_helpmsg),
+        "</fieldset>")
+end
 -- Do not display the navlist on the list if only 1 lan interface
 if #lan_intfs > 1 then
     ngx.print('\
