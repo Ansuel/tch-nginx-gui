@@ -283,6 +283,17 @@ local function validateEmptyString(value)
     return nil, "Empty string is allowed."
 end
 
+local function validateClassifyPorts(value, object)
+    if value == "" then
+        return true
+    end
+    local protocol = object[protocolName]
+    if protocol ~= "tcp" and protocol ~= "udp" then
+        return nil, T"Ports require the TCP or UDP protocol."
+    end
+    return validateStringIsPorts(value)
+end
+
 
 local function getQosClassifyDSCP(value, object, key)
     local getValidateQosClassifyDSCP = gVIES(options_dscp)
@@ -301,9 +312,9 @@ local classify_valid = {
 	qosClassifyDSCP = getQosClassifyDSCP,
     qosClassifySrcHost = gOV(vSII, validateEmptyString),
     qosClassifyDstHost = gOV(vSII, validateEmptyString),
-    qosClassifySrcPorts = gOV(validateStringIsPorts, validateEmptyString),
-    qosClassifyDstPorts = gOV(validateStringIsPorts, validateEmptyString),
-    qosClassifyPorts = gOV(validateStringIsPorts, validateEmptyString),
+    qosClassifySrcPorts = validateClassifyPorts,
+    qosClassifyDstPorts = validateClassifyPorts,
+    qosClassifyPorts = validateClassifyPorts,
 }
 
 local function classify_filter(data)
