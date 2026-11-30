@@ -4572,6 +4572,9 @@ msgstr "6 GHz"
 msgid "Content Sharing"
 msgstr "Condivisione contenuti"
 
+msgid "Sharing"
+msgstr "Condivisione"
+
 msgid "Printer Sharing"
 msgstr "Condivisione stampante"
 

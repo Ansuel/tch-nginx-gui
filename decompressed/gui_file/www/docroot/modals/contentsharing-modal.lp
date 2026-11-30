@@ -11,6 +11,7 @@ local ipairs, ngx, pairs, post_data, tonumber = ipairs, ngx, pairs, post_data, t
 local tinsert = table.insert
 local proxy = require("datamodel")
 local ui_helper = require("web.ui_helper")
+local lp = require("web.lp")
 local post_helper = require("web.post_helper")
 local attributes = { span = { class = "span4" } }
 local content_helper = require("web.content_helper")
@@ -92,7 +93,8 @@ local function check_dlna(dtype)
 	return ""
 end
 
-if check_dlna("available") then
+local dlna_available = check_dlna("available")
+if dlna_available then
 	local type = check_dlna("type")
 	local dlnaMapParams = {
 		dlna_enabled       = "uci."..type..".config.enabled",
@@ -161,7 +163,6 @@ if ngx.req.get_method() == "POST" and ngx.req.get_post_args().action == "SAVE" t
         mapValid.samba_workgroup = valid_samba_dlna_string
         mapValid.samba_description = valid_samba_dlna_string
      end
-   content, helpmsg = post_helper.handleQuery(mapParams,mapValid)
 end
 
 if dlna_available or samba_available then
@@ -404,24 +405,18 @@ ajax_helper.handleAjaxQuery({
 
 convertReceivedData(content_info)
 
---local pageRefresh = nil
-  ngx.print('\
-\
-');  ngx.print( ui_helper.createHeader(T"Content Sharing", true, true)); ngx.print('\
-\
-<div class="modal-body update">\
-	<form class="form-horizontal" method="post" action="modals/contentsharing-modal.lp">\
+gettext.textdomain("webui-core")
+ngx.print(ui_helper.createHeader(T"Sharing", true, true))
+ngx.print('<div class="modal-body update">')
+lp.setpath("/www/snippets/")
+lp.include("tabs-sharing.lp")
+gettext.textdomain("webui-contentsharing")
+ngx.print('\
+	<form class="form-horizontal" id="contentsharing-form" method="post" action="modals/contentsharing-modal.lp">\
 		');  
 			ngx.print(ui_helper.createMessages(message_helper.popMessages()))
 			local html = {}
 
-			local changes = {
-				alert = {
-					class = "alert alert-success hide",
-					id = "success-msg"
-				}
-			}
-			tinsert(html, ui_helper.createAlertBlock(T"Changes saved successfully", changes))
 			tinsert(html, "<fieldset><legend>" .. T"General status" .. "</legend>")
 			local advanced = {
 				group = { class = "advanced hide"},
@@ -507,9 +502,8 @@ convertReceivedData(content_info)
 </div>\
 ');  ngx.print(ui_helper.createFooter())   ngx.print('\
 <script>\
-var refreshTimeOut = 5000;\
-var refreshDelay = 3000;\
-var target = $(".modal form").attr("action");\
+(function() {\
+var form = $("#contentsharing-form");\
 var usb3_support = $("#toggle-usb3").val();\
 \
 $("#usbDev .eject").on("click", function(){\
@@ -537,27 +531,29 @@ $("#toggle-usb3").on("change", function() {\
   $("#reboot-warning-msg").removeClass("hide");\
   $("#cs-flag").val("1");\
   if(usb3_support === $("#toggle-usb3").val()) {\
+      $("#cs-flag").val("0");\
     $("#warning-msg").addClass("hide");\
     $("#reboot-warning-msg").addClass("hide");\
   }\
 });\
 \
-$(document).on("click", "#save-config", function() {\
-  var form = $(".modal form");\
+function waitForWebserver() {\
+  $.ajax({ url: "/", timeout: 5000, cache: false }).done(function() {\
+    window.location.href = "/";\
+  }).fail(function() {\
+    window.setTimeout(waitForWebserver, 3000);\
+  });\
+}\
+function waitForReboot() {\
+  $.ajax({ url: "/", timeout: 5000, cache: false }).done(function() {\
+    window.setTimeout(waitForReboot, 3000);\
+  }).fail(function() {\
+    window.setTimeout(waitForWebserver, 3000);\
+  });\
+}\
+form.closest(".modal").find("#save-config").on("click", function() {\
+  if ($("#cs-flag").val() !== "1" || usb3_support === $("#toggle-usb3").val()) return;\
   var params = form.serializeArray();\
-  if (($("#cs-flag").val() === "1") && (usb3_support !== $("#toggle-usb3").val())) {\
-    $("#rebooting-msg").removeClass("hide");\
-    $("#warning-msg").addClass("hide");\
-    $("#reboot-warning-msg").addClass("hide");\
-    $("#success-msg").addClass("hide");\
-    tch.showProgress("');  ngx.print(T'Rebooting...'); ngx.print('");\
-  }\
-  else {\
-    $("#success-msg").removeClass("hide");\
-  }\
-  $(\'#cancel-config\').hide();\
-  $(\'#save-config\').hide();\
-  $(\'#close-config\').show();\
   params.push({\
     name : "action",\
     value : "SAVE"\
@@ -565,14 +561,19 @@ $(document).on("click", "#save-config", function() {\
     name : "fromModal",\
     value : "YES"\
   }, tch.elementCSRFtoken());\
-  var target = form.attr("action");\
-  $.post(\
-    target,\
-    params,\
-    wait_for_webserver_down,\
-    "json"\
-  );\
+  var modal = form.closest(".modal");\
+  modal.find("#cancel-config, #save-config").hide();\
+  tch.showProgress("'); ngx.print(T'Rebooting...'); ngx.print('");\
+  $.post(form.attr("action"), params, function() {\
+    $("#rebooting-msg").removeClass("hide");\
+    $("#warning-msg, #reboot-warning-msg").addClass("hide");\
+    waitForReboot();\
+  }, "json").fail(function() {\
+    tch.removeProgress();\
+    modal.find("#cancel-config, #save-config").show();\
+  });\
   return false;\
 });\
+}());\
 </script>\
 '); 

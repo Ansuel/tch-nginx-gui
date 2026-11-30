@@ -4527,6 +4527,9 @@ msgstr "6 GHz"
 msgid "Content Sharing"
 msgstr "Freigabe von Inhalten"
 
+msgid "Sharing"
+msgstr "Freigabe"
+
 msgid "Printer Sharing"
 msgstr "Druckerfreigabe"
 

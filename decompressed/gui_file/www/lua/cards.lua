@@ -3,6 +3,8 @@ local lfs = require("lfs")
 local uci = require("uci")
 local sort = table.sort
 local M = {}
+local content_modal = "/modals/contentsharing-modal.lp"
+local printer_modal = "/modals/printersharing-modal.lp"
 
 local function plain(value)
   if string.untaint then value = string.untaint(value) end
@@ -47,10 +49,24 @@ local function get_config()
   return config
 end
 
+local function can_open_printer()
+  if ngx.ctx.session:hasAccess(printer_modal) then
+    local result = require("datamodel").get("uci.printersharing.config.enabled")
+    return result and result[1] and result[1].value ~= nil
+  end
+end
+
+local function modal_for_session(modal)
+  if modal == content_modal and not ngx.ctx.session:hasAccess(modal) and can_open_printer() then
+    return printer_modal
+  end
+  return modal
+end
+
 local function card_visible(config, cardname, preferences)
   local card = config.cards[cardname]
   if preferences ~= false and card and cardname ~= "modgui.lp" and not card.visible then return false end
-  if card and card.hide and not ngx.ctx.session:hasAccess(card.modal) then
+  if card and card.hide and not ngx.ctx.session:hasAccess(modal_for_session(card.modal)) then
     return false
   end
   return true
@@ -90,7 +106,7 @@ function M.get_visibility_settings()
   local result = {}
   local limit_info = get_limit_info()
   for _, card in ipairs(get_config().settings) do
-    if ngx.ctx.session:hasAccess(card.modal) and
+    if ngx.ctx.session:hasAccess(modal_for_session(card.modal)) and
         lfs.attributes("/www/cards/" .. card.card, "mode") == "file" and
         not card_limited(limit_info, card.name, "/www/cards") then
       result[#result + 1] = card
@@ -107,6 +123,10 @@ function M.get_card_from_modal(modal)
   -- the AJAX refresh passes the complete URL, including its query string.
   modal = modal:match("^[^?]+")
   local config = get_config()
+  if modal == printer_modal then
+    if not can_open_printer() then return end
+    modal = content_modal
+  end
   local card = config.modal_to_card[modal]
   if card and card_visible(config, clean_card(card)) then return card end
 end
@@ -115,7 +135,7 @@ function M.get_modal_from_card(card)
   card = plain(card)
   if not card then return end
   local config = get_config()
-  return config.card_to_modal[card] or config.card_to_modal[clean_card(card)]
+  return modal_for_session(config.card_to_modal[card] or config.card_to_modal[clean_card(card)])
 end
 
 function M.cards()

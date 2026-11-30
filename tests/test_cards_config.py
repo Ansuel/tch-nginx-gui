@@ -32,7 +32,12 @@ end} end
 package.preload.lfs = function() return {
   attributes = function(path, mode)
     assert(mode == 'mode'); if files[path] then return 'directory' end
-    if path:match('^/www/cards/%d+_[%w_]+%.lp$') then return 'file' end
+      local card = path:match('^/www/cards/(.+)$')
+      if card then
+        for _, name in ipairs(files['/www/cards'] or {}) do
+          if card == name then return 'file' end
+        end
+      end
   end,
   dir = function(path)
     local i = 0
@@ -51,6 +56,7 @@ local function context(allowed)
 end
 ngx = {ctx = context({})}
 '''
+        script += f'package.path = {str(ROOT / "www/lua/?.lua")!r} .. ";" .. package.path\n'
         script += f'local cards = assert(loadfile({str(ROOT / "www/lua/cards.lua")!r}))()\n'
         result = subprocess.run([LUA, '-'], input=script + scenario,
                                 text=True, capture_output=True)
@@ -188,6 +194,52 @@ assert(#settings == 1 and settings[1].section == 'alpha_card')
 assert(table.concat(cards.cards(), ',') == '001_modgui.lp,002_beta.lp')
 limited['alpha.lp'] = true
 assert(#cards.get_visibility_settings() == 0)
+''')
+
+
+    def test_sharing_tabs_refresh_one_card_and_preserve_access(self):
+        self.run_cards(r'''
+local content = '/modals/contentsharing-modal.lp'
+local printer = '/modals/printersharing-modal.lp'
+local printer_available = true
+package.preload.datamodel = function()
+  return {get = function(path)
+    assert(path == 'uci.printersharing.config.enabled')
+    if printer_available then return {{value = '0'}} end
+  end}
+end
+rules = {{['.name'] = 'contentsharing', target = content},
+         {['.name'] = 'printersharing', target = printer}}
+entries = {{['.name'] = 'contentsharing_card', modal = 'contentsharing', card = '012_contentsharing.lp'},
+           {['.name'] = 'printersharing_card', modal = 'printersharing', card = '012_printersharing.lp', hide = '0'}}
+files['/www/cards'] = {'012_contentsharing.lp'}
+
+local function new_request(allowed)
+  ngx.ctx = context(allowed)
+  cards.setpath('/www/cards')
+end
+
+new_request({[content] = true, [printer] = true})
+assert(table.concat(cards.cards(), ',') == '012_contentsharing.lp')
+assert(cards.get_modal_from_card('012_contentsharing.lp') == content)
+assert(cards.get_card_from_modal(content) == '012_contentsharing.lp')
+assert(cards.get_card_from_modal(printer) == '012_contentsharing.lp')
+assert(#cards.get_visibility_settings() == 1)
+
+new_request({[content] = true})
+assert(not cards.get_card_from_modal(printer))
+new_request({[printer] = true})
+assert(cards.get_modal_from_card('012_contentsharing.lp') == printer)
+assert(cards.get_card_from_modal(printer) == '012_contentsharing.lp')
+assert(#cards.get_visibility_settings() == 1)
+
+printer_available = false
+assert(#cards.cards() == 0)
+assert(not cards.get_card_from_modal(printer))
+entries[1].visible = '0'
+new_request({[content] = true, [printer] = true})
+assert(#cards.cards() == 0)
+assert(#cards.get_visibility_settings() == 1)
 ''')
 
 

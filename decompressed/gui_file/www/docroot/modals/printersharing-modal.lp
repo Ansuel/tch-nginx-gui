@@ -5,16 +5,29 @@ gettext.textdomain('webui-printersharing')
 
 local proxy = require("datamodel")
 local ui_helper = require("web.ui_helper")
+local lp = require("web.lp")
 local post_helper = require("web.post_helper")
 local content_helper = require("web.content_helper")
 local attributes = { span = { class = "span4" } }
 local message_helper = require("web.uimessage_helper")
 local format = string.format
 
-local mapParams = {
-  printersharing_enabled = "uci.printersharing.config.enabled",
-  printersharing_webui = "uci.printersharing.config.webui",
-}
+if not ngx.ctx.session:hasAccess("/modals/printersharing-modal.lp") then
+  return ngx.exit(ngx.HTTP_NOT_FOUND)
+end
+
+local printer_enabled = "uci.printersharing.config.enabled"
+local enabled = proxy.get(printer_enabled)
+if not (enabled and enabled[1] and enabled[1].value ~= nil) then
+  return ngx.exit(ngx.HTTP_NOT_FOUND)
+end
+
+local mapParams = { printersharing_enabled = printer_enabled }
+local printer_webui = "uci.printersharing.config.webui"
+local webui = proxy.get(printer_webui)
+if webui and webui[1] then
+  mapParams.printersharing_webui = printer_webui
+end
 
 local mapValid = {
   printersharing_enabled = post_helper.validateBoolean,
@@ -24,10 +37,12 @@ local mapValid = {
 local content, helpmsg = post_helper.handleQuery(mapParams, mapValid)
 
 local content_samba = {
-  samba_enabled   = "uci.samba.samba.enabled",
   hostname        = "uci.system.system.@system[0].hostname",
   localdevIP      = "uci.network.interface.@lan.ipaddr",
 }
+if content_helper.fileExists("/etc/init.d/samba") then
+  content_samba.samba_enabled = "uci.samba.samba.enabled"
+end
 
 content_helper.getExactContent(content_samba)
 -- usb Devices
@@ -132,17 +147,22 @@ local info_box = {
 
 removeDuplicateEntry(usbpart_data)
 
-  ngx.print('\
-\
-');  ngx.print( ui_helper.createHeader(T"Printer Sharing", false, true, nil)); ngx.print('\
-<div class="modal-body update">\
+gettext.textdomain("webui-core")
+ngx.print(ui_helper.createHeader(T"Sharing", false, true))
+ngx.print('<div class="modal-body update">')
+lp.setpath("/www/snippets/")
+lp.include("tabs-sharing.lp")
+gettext.textdomain("webui-printersharing")
+ngx.print('\
   <form class="form-horizontal" method="post" action="modals/printersharing-modal.lp">\
     ');  ngx.print(ui_helper.createMessages(message_helper.popMessages())); ngx.print('\
     ');  
-      html = {}
+      local html = {}
       html[#html+1] = ui_helper.createSwitch(T"Enabled", "printersharing_enabled", content["printersharing_enabled"], attributes)
-      html[#html+1] = ui_helper.createSwitch(T"Web Interface", "printersharing_webui", content["printersharing_webui"], attributes)
-      html[#html+1] = ui_helper.createAlertBlock(format(T"CUPS Web Interface at <a href=\"http://%s:631\">http://%s:631</a> or <a href=\"http://%s:631\">http://%s:631</a>",content_samba.localdevIP,content_samba.localdevIP,content_samba.hostname,content_samba.hostname), info_box)
+      if mapParams.printersharing_webui then
+        html[#html+1] = ui_helper.createSwitch(T"Web Interface", "printersharing_webui", content["printersharing_webui"], attributes)
+        html[#html+1] = ui_helper.createAlertBlock(format(T"CUPS Web Interface at <a href=\"http://%s:631\">http://%s:631</a> or <a href=\"http://%s:631\">http://%s:631</a>",content_samba.localdevIP,content_samba.localdevIP,content_samba.hostname,content_samba.hostname), info_box)
+      end
       html[#html+1] = "<fieldset><legend>" .. T"Printer Information" .. "</legend>"
       if content.printersharing_enabled == '1' then
         if content_samba.samba_enabled == '1' then
