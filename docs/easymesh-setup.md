@@ -169,3 +169,18 @@ ROM template preserved its native profile and matched the live AP credentials
 without starting either service. A test of the native WPS RPC opened and closed
 both WPS sessions while the existing repeater remained reachable. Pairing a
 repeater from factory settings remains unverified.
+
+The [fallback wired agent](../tools/easymesh) supports configurable
+MIPS32 and ARMv7 devices with a compatible firmware ABI and Wi-Fi adapter.
+The GUI installer provisions the matching fallback automatically on devices
+without native MultiAP. Open the standard EasyMesh card to configure it.
+New agents are installed disabled. GUI upgrades preserve existing agents and
+their configuration.
+The two runtime archives total 29.2 KiB. The complete integration adds
+approximately 41 KiB to a compressed GUI module built from the source tree.
+On the TG788vn v2, the DGA4130 reported `ONBOARDED`, an Ethernet backhaul
+and an active 2.4 GHz BSS during a live test. On the ARMv7 VBNTJ firmware
+without native MultiAP, the fallback verified the controller's 2.4 GHz profile
+over Ethernet. Applying the profile requires an operational AP and its
+firmware wireless API. See the
+[legacy MIPS validation and diagnostics](easymesh-booster-validation-2026-11-28.md).

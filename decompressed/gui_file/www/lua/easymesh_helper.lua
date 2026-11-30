@@ -60,8 +60,22 @@ local _is_supported = nil
 
 function M.invalidate_support() _is_supported = nil end
 
+function M.booster_available()
+  local ok, values = pcall(require("datamodel").get, "rpc.system.easymesh.boosterAvailable")
+  return ok and values and values[1] and values[1].value == "1" or false
+end
+
+function M.booster_status()
+  local ok, values = pcall(require("datamodel").get, "rpc.system.easymesh.boosterStatus")
+  local raw = ok and values and values[1] and values[1].value
+  if raw and string.untaint then raw = string.untaint(raw) end
+  if type(raw) ~= "string" then return {} end
+  local status = require("dkjson").decode(raw)
+  return type(status) == "table" and status or {}
+end
+
 function M.is_available()
-  return M.is_supported() or require("easymesh_setup").can_initialize()
+  return M.is_supported() or M.booster_available() or require("easymesh_setup").can_initialize()
 end
 
 -- A bridged node may be either a controller or a booster. The combined card

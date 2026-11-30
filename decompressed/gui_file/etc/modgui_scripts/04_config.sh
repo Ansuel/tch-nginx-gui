@@ -785,6 +785,7 @@ logecho "Add app-extension var in modgui uci config"
 create_gui_type #Gui Type
 logecho "Add new web options"
 add_new_web_rule #This check new option so that we don't replace the one present
+/usr/share/modgui/easymesh/provision.sh || logecho "Unable to initialize the EasyMesh Ethernet booster"
 logecho "New DHCPRelay Option"
 check_relay_dhcp           #Sync option
 suppress_excessive_logging #Suppress logging

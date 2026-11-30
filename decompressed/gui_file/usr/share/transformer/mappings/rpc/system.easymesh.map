@@ -6,16 +6,31 @@ local mapping = {
     parameters = {
       initializable = { access = "readOnly", type = "boolean" },
       initialize = { access = "readWrite", type = "boolean" },
+      boosterAvailable = { access = "readOnly", type = "boolean" },
+      boosterStatus = { access = "readOnly", type = "string" },
+      boosterConfigure = { access = "readWrite", type = "string" },
     },
   },
   get = {
     initializable = function() return setup.can_initialize() and "1" or "0" end,
     initialize = "0",
+    boosterAvailable = function()
+      return require("transformer.shared.easymesh_agent").available() and "1" or "0"
+    end,
+    boosterStatus = function()
+      return require("dkjson").encode(require("transformer.shared.easymesh_agent").status())
+    end,
+    boosterConfigure = "",
   },
   set = {
     initialize = function(_, _, value)
       if value ~= "1" then return nil, "Initialization requires explicit opt-in." end
       return setup.initialize()
+    end,
+    boosterConfigure = function(_, _, value)
+      if type(value) ~= "string" or #value > 1024 then return nil, "Invalid EasyMesh configuration." end
+      local config = require("dkjson").decode(value)
+      return require("transformer.shared.easymesh_agent").save(config)
     end,
   },
 }
