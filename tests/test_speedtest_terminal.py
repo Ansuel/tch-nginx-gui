@@ -28,7 +28,9 @@ package.preload["web.content_helper"] = function() return {getExactContent = fun
     for key in pairs(params) do params[key] = arg[3] end
 end} end
 package.preload["web.ui_helper"] = function()
-    return setmetatable({}, {__index = function() return function() return "" end end})
+    return setmetatable({createSimpleButton = function(_, _, options)
+        return '<button id="' .. options.button.id .. '"></button>'
+    end}, {__index = function() return function() return "" end end})
 end
 local open = io.open
 io.open = function(path)
@@ -45,12 +47,21 @@ dofile(arg[1])
         )
         completed = (
             progress + b"\rUpload: 375.43 Mbps (data used: 591.8 MB)\n"
-            b"Packet Loss: 0.0%\nResult URL: https://example.test/result\n"
+            b"Packet Loss: 0.0%\n"
         )
-        cases = ((None, "1", False), (progress, "1", False),
-                 (completed, "0", False), (completed, "1", True))
-        for log, installed, show_result in cases:
-            with self.subTest(installed=installed, show_result=show_result), tempfile.TemporaryDirectory() as directory:
+        ookla_url = "https://www.speedtest.net/result/c/12345678-1234-5678-abcd-1234567890ab"
+        linked = completed + f"Result URL: {ookla_url}\n".encode()
+        cases = (
+            (None, "1", False, False),
+            (progress, "1", False, False),
+            (linked, "0", False, False),
+            (linked, "1", True, True),
+            (completed, "1", True, False),
+            (completed + b"Result URL: https://www.speedtest.net.evil.test/result/123\n", "1", True, False),
+            (completed + b'Result URL: https://www.speedtest.net/result/123"onclick="alert(1)\n', "1", True, False),
+        )
+        for log, installed, show_result, show_link in cases:
+            with self.subTest(installed=installed, show_result=show_result, show_link=show_link), tempfile.TemporaryDirectory() as directory:
                 result_file = Path(directory) / "speedtest-result.txt"
                 if log is not None:
                     result_file.write_bytes(log)
@@ -59,12 +70,18 @@ dofile(arg[1])
                     capture_output=True, text=True, check=True, timeout=10,
                 )
                 self.assertEqual('class="application-speedtest-result"' in result.stdout, show_result)
+                self.assertEqual('id="btn-start_speedtest"' in result.stdout, installed == "1")
+                self.assertNotIn('id="btn-stop_speedtest"', result.stdout)
+                self.assertEqual('id="btn-stop_rsyncd"' in result.stdout, installed == "1")
+                self.assertEqual("Share result</a>" in result.stdout, show_link)
+                if show_link:
+                    self.assertIn(f'href="{ookla_url}" target="_blank" rel="noopener noreferrer">Share result</a>', result.stdout)
                 for text in ("15.40 Mbps", "12.00 Mbps", "data used:", "Result URL:", "unsafe", "<pre"):
                     self.assertNotIn(text, result.stdout)
                 if show_result:
                     self.assertIn(
                         "Download: 713.00 Mbps<br/>Upload: 375.43 Mbps<br/>"
-                        "Idle Latency: 3.75 ms<br/>Packet Loss: 0.0%</p>", result.stdout,
+                        "Idle Latency: 3.75 ms<br/>Packet Loss: 0.0%", result.stdout,
                     )
 
     @unittest.skipUnless(shutil.which("lua"), "Lua required")

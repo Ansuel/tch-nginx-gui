@@ -168,6 +168,7 @@ local function speedtest_summary()
 		return nil
 	end
 	local metrics = {}
+	local result_url
 	for line in file:lines() do
 		for row in line:gmatch("[^\r]+") do
 			local label, value, unit, suffix = row:match("^%s*([%a ]-):%s*(%d+%.?%d*)%s*(%S+)%s*(.-)%s*$")
@@ -179,6 +180,11 @@ local function speedtest_summary()
 					metrics.latency = value .. " ms"
 				elseif label == "Packet Loss" and unit == "%" and suffix == "" then
 					metrics.loss = value .. "%"
+				end
+			elseif not value then
+				local url, id = row:match("^%s*Result URL:%s*(https://www%.speedtest%.net/result/([^%s]+))%s*$")
+				if id and #id <= 38 and (id:match("^%d+$") or id:match("^c/[%x%-]+$")) then
+					result_url = url
 				end
 			end
 		end
@@ -196,6 +202,10 @@ local function speedtest_summary()
 	end
 	if metrics.loss then
 		summary[#summary+1] = T"Packet Loss" .. ": " .. metrics.loss
+	end
+	if result_url then
+		summary[#summary+1] = '<a href="' .. result_url .. '" target="_blank" rel="noopener noreferrer">' ..
+			T"Share result" .. '</a>'
 	end
 	return '<p class="application-speedtest-result">' .. table.concat(summary, "<br/>") .. '</p>'
 end
@@ -277,7 +287,9 @@ local function append_extension_card(state_key, app, title, description, link, c
 	if mapParams[state_key] == "1" then
 		if can_run then
 			html[#html+1] = ui_helper.createSimpleButton(T"Start" .. " " .. title, "fa fa-play", btn_table[app].start)
-			html[#html+1] = ui_helper.createSimpleButton(T"Stop" .. " " .. title, "fa fa-stop", btn_table[app].stop)
+			if app ~= "speedtest" then
+				html[#html+1] = ui_helper.createSimpleButton(T"Stop" .. " " .. title, "fa fa-stop", btn_table[app].stop)
+			end
 		end
 		html[#html+1] = ui_helper.createSimpleButton(T"Remove" .. " " .. title, "fa fa-times-circle", btn_table[app].remove)
 	else

@@ -4383,6 +4383,9 @@ msgstr "Installiert den Rsync-Dienst. Richten Sie authentifizierte Freigaben ein
 msgid "Ookla Speedtest"
 msgstr "Ookla Speedtest"
 
+msgid "Share result"
+msgstr "Ergebnis teilen"
+
 msgid "Runs an internet speed test on this ARM gateway. Select Start to view live progress and results in the terminal window."
 msgstr "Führt einen Internet-Geschwindigkeitstest auf diesem ARM-Gateway aus. Start zeigt den Fortschritt und das Ergebnis im Terminalfenster an."
 

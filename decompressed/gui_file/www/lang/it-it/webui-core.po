@@ -4410,6 +4410,9 @@ msgstr "Installa il servizio rsync. Configurare condivisioni autenticate prima d
 msgid "Ookla Speedtest"
 msgstr "Speedtest Ookla"
 
+msgid "Share result"
+msgstr "Condividi risultato"
+
 msgid "Runs an internet speed test on this ARM gateway. Select Start to view live progress and results in the terminal window."
 msgstr "Esegue un test della velocità Internet su questo gateway ARM. Premi Avvia per seguire il test e visualizzare il risultato nella finestra del terminale."
 
