@@ -14,18 +14,17 @@ local table = table
 
 local getargs = ngx.req.get_uri_args()
 if getargs.action == "GET_BITS" then
-  local xdsl_BitLoading = "sys.class.xdsl.@line0.BitLoading"
-  local xdsl_BitLoading1 = "sys.class.xdsl.@line1.BitLoading"
-  local bvalue = proxy.get(xdsl_BitLoading)
-  if bvalue ~= nil and bvalue[1] ~= nil then
-    xdsl_BitLoading = bvalue[1].value
+  local bits = proxy.get("sys.class.xdsl.@line0.BitLoading") or {}
+  local html = {'<div style="max-width:880px;overflow-x:auto"><small>'}
+  if bits[1] and bits[1].value ~= "" then
+    html[#html+1] = ui_helper.createBitLoadHistogram(bits[1].value)
   end
-  local html = {}
-  html[#html+1] ='<div style="max-width:880px;overflow-x:auto"><small>'
-  html[#html+1] =ui_helper.createBitLoadHistogram(xdsl_BitLoading)
   if getargs.show_line_one == "1" then
-    html[#html+1]=format('<legend>%s</legend>', T"DSL Bit Loading (Line 1)")
-    html[#html+1]=ui_helper.createBitLoadHistogram(xdsl_BitLoading1)
+    local second = proxy.get("sys.class.xdsl.@line1.BitLoading") or {}
+    if second[1] and second[1].value ~= "" then
+      html[#html+1] = format('<legend>%s</legend>', T"DSL Bit Loading (Line 1)")
+      html[#html+1] = ui_helper.createBitLoadHistogram(second[1].value)
+    end
   end
   html[#html+1] ="</small></div>"
   ngx.print(html)
@@ -212,318 +211,71 @@ local content1 = {
       ngx.exit(ngx.HTTP_OK)
 end
 
-local columns ={}
-local columns1 = {}
-
-for i=1, 16 do
-    columns[i]={}
-    columns1[i]={}
-end
-
-columns[1][1] = T"Upstream FEC"
-columns[2][1] = T"Downstream FEC"
-columns[3][1] = T"Upstream CRC"
-columns[4][1] = T"Downstream CRC"
-columns[5][1] = T"Upstream ES"
-columns[6][1] = T"Downstream ES"
-columns[7][1] = T"Upstream SES"
-columns[8][1] = T"Downstream SES"
-columns[9][1] = T"Upstream UAS"
-columns[10][1] = T"Downstream UAS"
-columns[11][1] = T"Upstream LOS"
-columns[12][1] = T"Downstream LOS"
-columns[13][1] = T"Upstream LOF"
-columns[14][1] = T"Downstream LOF"
-columns[15][1] = T"Upstream LOM"
-columns[16][1] = T"Downstream LOM"
-
-columns[1][2] = "sys.class.xdsl.@line0.UpstreamFECTotal"
-columns[2][2] = "sys.class.xdsl.@line0.DownstreamFECTotal"
-columns[3][2] = "sys.class.xdsl.@line0.UpstreamCRCTotal"
-columns[4][2] = "sys.class.xdsl.@line0.DownstreamCRCTotal"
-columns[5][2] = "sys.class.xdsl.@line0.UpstreamESTotal"
-columns[6][2] = "sys.class.xdsl.@line0.DownstreamESTotal"
-columns[7][2] = "sys.class.xdsl.@line0.UpstreamSESTotal"
-columns[8][2] = "sys.class.xdsl.@line0.DownstreamSESTotal"
-columns[9][2] = "sys.class.xdsl.@line0.UpstreamUASTotal"
-columns[10][2] = "sys.class.xdsl.@line0.DownstreamUASTotal"
-columns[11][2] = "sys.class.xdsl.@line0.UpstreamLOSTotal"
-columns[12][2] = "sys.class.xdsl.@line0.DownstreamLOSTotal"
-columns[13][2] = "sys.class.xdsl.@line0.UpstreamLOFTotal"
-columns[14][2] = "sys.class.xdsl.@line0.DownstreamLOFTotal"
-columns[15][2] = "sys.class.xdsl.@line0.UpstreamLOMTotal"
-columns[16][2] = "sys.class.xdsl.@line0.DownstreamLOMTotal"
-
-columns[1][3] = "sys.class.xdsl.@line0.UpstreamFECCurrentQuarter"
-columns[2][3] = "sys.class.xdsl.@line0.DownstreamFECCurrentQuarter"
-columns[3][3] = "sys.class.xdsl.@line0.UpstreamCRCCurrentQuarter"
-columns[4][3] = "sys.class.xdsl.@line0.DownstreamCRCCurrentQuarter"
-columns[5][3] = "sys.class.xdsl.@line0.UpstreamESCurrentQuarter"
-columns[6][3] = "sys.class.xdsl.@line0.DownstreamESCurrentQuarter"
-columns[7][3] = "sys.class.xdsl.@line0.UpstreamSESCurrentQuarter"
-columns[8][3] = "sys.class.xdsl.@line0.DownstreamSESCurrentQuarter"
-columns[9][3] = "sys.class.xdsl.@line0.UpstreamUASCurrentQuarter"
-columns[10][3] = "sys.class.xdsl.@line0.DownstreamUASCurrentQuarter"
-columns[11][3] = "sys.class.xdsl.@line0.UpstreamLOSCurrentQuarter"
-columns[12][3] = "sys.class.xdsl.@line0.DownstreamLOSCurrentQuarter"
-columns[13][3] = "sys.class.xdsl.@line0.UpstreamLOFCurrentQuarter"
-columns[14][3] = "sys.class.xdsl.@line0.DownstreamLOFCurrentQuarter"
-columns[15][3] = "sys.class.xdsl.@line0.UpstreamLOMCurrentQuarter"
-columns[16][3] = "sys.class.xdsl.@line0.DownstreamLOMCurrentQuarter"
-
-columns[1][4] = "sys.class.xdsl.@line0.UpstreamFECPreviousQuarter"
-columns[2][4] = "sys.class.xdsl.@line0.DownstreamFECPreviousQuarter"
-columns[3][4] = "sys.class.xdsl.@line0.UpstreamCRCPreviousQuarter"
-columns[4][4] = "sys.class.xdsl.@line0.DownstreamCRCPreviousQuarter"
-columns[5][4] = "sys.class.xdsl.@line0.UpstreamESPreviousQuarter"
-columns[6][4] = "sys.class.xdsl.@line0.DownstreamESPreviousQuarter"
-columns[7][4] = "sys.class.xdsl.@line0.UpstreamSESPreviousQuarter"
-columns[8][4] = "sys.class.xdsl.@line0.DownstreamSESPreviousQuarter"
-columns[9][4] = "sys.class.xdsl.@line0.UpstreamUASPreviousQuarter"
-columns[10][4] = "sys.class.xdsl.@line0.DownstreamUASPreviousQuarter"
-columns[11][4] = "sys.class.xdsl.@line0.UpstreamLOSPreviousQuarter"
-columns[12][4] = "sys.class.xdsl.@line0.DownstreamLOSPreviousQuarter"
-columns[13][4] = "sys.class.xdsl.@line0.UpstreamLOFPreviousQuarter"
-columns[14][4] = "sys.class.xdsl.@line0.DownstreamLOFPreviousQuarter"
-columns[15][4] = "sys.class.xdsl.@line0.UpstreamLOMPreviousQuarter"
-columns[16][4] = "sys.class.xdsl.@line0.DownstreamLOMPreviousQuarter"
-
-columns[1][5] = "sys.class.xdsl.@line0.UpstreamFECCurrentDay"
-columns[2][5] = "sys.class.xdsl.@line0.DownstreamFECCurrentDay"
-columns[3][5] = "sys.class.xdsl.@line0.UpstreamCRCCurrentDay"
-columns[4][5] = "sys.class.xdsl.@line0.DownstreamCRCCurrentDay"
-columns[5][5] = "sys.class.xdsl.@line0.UpstreamESCurrentDay"
-columns[6][5] = "sys.class.xdsl.@line0.DownstreamESCurrentDay"
-columns[7][5] = "sys.class.xdsl.@line0.UpstreamSESCurrentDay"
-columns[8][5] = "sys.class.xdsl.@line0.DownstreamSESCurrentDay"
-columns[9][5] = "sys.class.xdsl.@line0.UpstreamUASCurrentDay"
-columns[10][5] = "sys.class.xdsl.@line0.DownstreamUASCurrentDay"
-columns[11][5] = "sys.class.xdsl.@line0.UpstreamLOSCurrentDay"
-columns[12][5] = "sys.class.xdsl.@line0.DownstreamLOSCurrentDay"
-columns[13][5] = "sys.class.xdsl.@line0.UpstreamLOFCurrentDay"
-columns[14][5] = "sys.class.xdsl.@line0.DownstreamLOFCurrentDay"
-columns[15][5] = "sys.class.xdsl.@line0.UpstreamLOMCurrentDay"
-columns[16][5] = "sys.class.xdsl.@line0.DownstreamLOMCurrentDay"
-
-columns[1][6] = "sys.class.xdsl.@line0.UpstreamFECPreviousDay"
-columns[2][6] = "sys.class.xdsl.@line0.DownstreamFECPreviousDay"
-columns[3][6] = "sys.class.xdsl.@line0.UpstreamCRCPreviousDay"
-columns[4][6] = "sys.class.xdsl.@line0.DownstreamCRCPreviousDay"
-columns[5][6] = "sys.class.xdsl.@line0.UpstreamESPreviousDay"
-columns[6][6] = "sys.class.xdsl.@line0.DownstreamESPreviousDay"
-columns[7][6] = "sys.class.xdsl.@line0.UpstreamSESPreviousDay"
-columns[8][6] = "sys.class.xdsl.@line0.DownstreamSESPreviousDay"
-columns[9][6] = "sys.class.xdsl.@line0.UpstreamUASPreviousDay"
-columns[10][6] = "sys.class.xdsl.@line0.DownstreamUASPreviousDay"
-columns[11][6] = "sys.class.xdsl.@line0.UpstreamLOSPreviousDay"
-columns[12][6] = "sys.class.xdsl.@line0.DownstreamLOSPreviousDay"
-columns[13][6] = "sys.class.xdsl.@line0.UpstreamLOFPreviousDay"
-columns[14][6] = "sys.class.xdsl.@line0.DownstreamLOFPreviousDay"
-columns[15][6] = "sys.class.xdsl.@line0.UpstreamLOMPreviousDay"
-columns[16][6] = "sys.class.xdsl.@line0.DownstreamLOMPreviousDay"
-
-columns[1][7] = "sys.class.xdsl.@line0.UpstreamFECSinceSync"
-columns[2][7] = "sys.class.xdsl.@line0.DownstreamFECSinceSync"
-columns[3][7] = "sys.class.xdsl.@line0.UpstreamCRCSinceSync"
-columns[4][7] = "sys.class.xdsl.@line0.DownstreamCRCSinceSync"
-columns[5][7] = "sys.class.xdsl.@line0.UpstreamESSinceSync"
-columns[6][7] = "sys.class.xdsl.@line0.DownstreamESSinceSync"
-columns[7][7] = "sys.class.xdsl.@line0.UpstreamSESSinceSync"
-columns[8][7] = "sys.class.xdsl.@line0.DownstreamSESSinceSync"
-columns[9][7] = "sys.class.xdsl.@line0.UpstreamUASSinceSync"
-columns[10][7] = "sys.class.xdsl.@line0.DownstreamUASSinceSync"
-columns[11][7] = "sys.class.xdsl.@line0.UpstreamLOSSinceSync"
-columns[12][7] = "sys.class.xdsl.@line0.DownstreamLOSSinceSync"
-columns[13][7] = "sys.class.xdsl.@line0.UpstreamLOFSinceSync"
-columns[14][7] = "sys.class.xdsl.@line0.DownstreamLOFSinceSync"
-columns[15][7] = "sys.class.xdsl.@line0.UpstreamLOMSinceSync"
-columns[16][7] = "sys.class.xdsl.@line0.DownstreamLOMSinceSync"
-
-local dsl_stats={}
-for i=1, 16 do
-  local column = columns[i]
-  for i=2, 7 do
-    dsl_stats[#dsl_stats+1]= column[i]
-  end
-end
---Here we saved around 8 seconds by querying with required parameters.
---Because it was taking 8 seconds additionally when we were using the "sys.class.xdsl.@line0."
-local result = proxy.get(unpack(dsl_stats)) or {}
-if result ~=nil and #result > 0 then
-  local temp = {true}
-  for _,v in ipairs(result) do
-    temp[v.path..v.param] = v.value
-  end
-  for k = 2, #columns[1] do
-    for ke = 1, #columns do
-      columns[ke][k] = temp [columns[ke][k]] or ""
-    end
-  end
-end
-
-local content ={
-   showBondingStats = "sys.class.xdsl.@line0.BondingSupport",
-   dsl_uptime = "sys.class.xdsl.@line0.ShowtimeStart",
-   firmware_version="sys.class.xdsl.@line0.FirmwareVersion"
+local windows = {
+  {"Total", T"Total"},
+  {"CurrentQuarter", T"Current 15-minute interval"},
+  {"PreviousQuarter", T"Previous 15-minute interval"},
+  {"CurrentDay", T"Current Day"},
+  {"PreviousDay", T"Previous Day"},
+  {"SinceSync", T"Since Sync"},
 }
-content_helper.getExactContent(content)
-if content["showBondingStats"] == 1 then
-  showBondingStats = true
-  columns1[1][1] = T"Upstream FEC"
-  columns1[2][1] = T"Downstream FEC"
-  columns1[3][1] = T"Upstream CRC"
-  columns1[4][1] = T"Downstream CRC"
-  columns1[5][1] = T"Upstream ES"
-  columns1[6][1] = T"Downstream ES"
-  columns1[7][1] = T"Upstream SES"
-  columns1[8][1] = T"Downstream SES"
-  columns1[9][1] = T"Upstream UAS"
-  columns1[10][1] = T"Downstream UAS"
-  columns1[11][1] = T"Upstream LOS"
-  columns1[12][1] = T"Downstream LOS"
-  columns1[13][1] = T"Upstream LOF"
-  columns1[14][1] = T"Downstream LOF"
-  columns1[15][1] = T"Upstream LOM"
-  columns1[16][1] = T"Downstream LOM"
+local metrics = {
+  {"UpstreamFEC", T"Upstream FEC"}, {"DownstreamFEC", T"Downstream FEC"},
+  {"UpstreamCRC", T"Upstream CRC"}, {"DownstreamCRC", T"Downstream CRC"},
+  {"UpstreamES", T"Upstream ES"}, {"DownstreamES", T"Downstream ES"},
+  {"UpstreamSES", T"Upstream SES"}, {"DownstreamSES", T"Downstream SES"},
+  {"UpstreamUAS", T"Upstream UAS"}, {"DownstreamUAS", T"Downstream UAS"},
+  {"UpstreamLOS", T"Upstream LOS"}, {"DownstreamLOS", T"Downstream LOS"},
+  {"UpstreamLOF", T"Upstream LOF"}, {"DownstreamLOF", T"Downstream LOF"},
+  {"UpstreamLOM", T"Upstream LOM"}, {"DownstreamLOM", T"Downstream LOM"},
+}
 
-  columns1[1][2] = "sys.class.xdsl.@line1.UpstreamFECTotal"
-  columns1[2][2] = "sys.class.xdsl.@line1.DownstreamFECTotal"
-  columns1[3][2] = "sys.class.xdsl.@line1.UpstreamCRCTotal"
-  columns1[4][2] = "sys.class.xdsl.@line1.DownstreamCRCTotal"
-  columns1[5][2] = "sys.class.xdsl.@line1.UpstreamESTotal"
-  columns1[6][2] = "sys.class.xdsl.@line1.DownstreamESTotal"
-  columns1[7][2] = "sys.class.xdsl.@line1.UpstreamSESTotal"
-  columns1[8][2] = "sys.class.xdsl.@line1.DownstreamSESTotal"
-  columns1[9][2] = "sys.class.xdsl.@line1.UpstreamUASTotal"
-  columns1[10][2] = "sys.class.xdsl.@line1.DownstreamUASTotal"
-  columns1[11][2] = "sys.class.xdsl.@line1.UpstreamLOSTotal"
-  columns1[12][2] = "sys.class.xdsl.@line1.DownstreamLOSTotal"
-  columns1[13][2] = "sys.class.xdsl.@line1.UpstreamLOFTotal"
-  columns1[14][2] = "sys.class.xdsl.@line1.DownstreamLOFTotal"
-  columns1[15][2] = "sys.class.xdsl.@line1.UpstreamLOMTotal"
-  columns1[16][2] = "sys.class.xdsl.@line1.DownstreamLOMTotal"
-
-  columns1[1][3] = "sys.class.xdsl.@line1.UpstreamFECCurrentQuarter"
-  columns1[2][3] = "sys.class.xdsl.@line1.DownstreamFECCurrentQuarter"
-  columns1[3][3] = "sys.class.xdsl.@line1.UpstreamCRCCurrentQuarter"
-  columns1[4][3] = "sys.class.xdsl.@line1.DownstreamCRCCurrentQuarter"
-  columns1[5][3] = "sys.class.xdsl.@line1.UpstreamESCurrentQuarter"
-  columns1[6][3] = "sys.class.xdsl.@line1.DownstreamESCurrentQuarter"
-  columns1[7][3] = "sys.class.xdsl.@line1.UpstreamSESCurrentQuarter"
-  columns1[8][3] = "sys.class.xdsl.@line1.DownstreamSESCurrentQuarter"
-  columns1[9][3] = "sys.class.xdsl.@line1.UpstreamUASCurrentQuarter"
-  columns1[10][3] = "sys.class.xdsl.@line1.DownstreamUASCurrentQuarter"
-  columns1[11][3] = "sys.class.xdsl.@line1.UpstreamLOSCurrentQuarter"
-  columns1[12][3] = "sys.class.xdsl.@line1.DownstreamLOSCurrentQuarter"
-  columns1[13][3] = "sys.class.xdsl.@line1.UpstreamLOFCurrentQuarter"
-  columns1[14][3] = "sys.class.xdsl.@line1.DownstreamLOFCurrentQuarter"
-  columns1[15][3] = "sys.class.xdsl.@line1.UpstreamLOMCurrentQuarter"
-  columns1[16][3] = "sys.class.xdsl.@line1.DownstreamLOMCurrentQuarter"
-
-  columns1[1][4] = "sys.class.xdsl.@line1.UpstreamFECPreviousQuarter"
-  columns1[2][4] = "sys.class.xdsl.@line1.DownstreamFECPreviousQuarter"
-  columns1[3][4] = "sys.class.xdsl.@line1.UpstreamCRCPreviousQuarter"
-  columns1[4][4] = "sys.class.xdsl.@line1.DownstreamCRCPreviousQuarter"
-  columns1[5][4] = "sys.class.xdsl.@line1.UpstreamESPreviousQuarter"
-  columns1[6][4] = "sys.class.xdsl.@line1.DownstreamESPreviousQuarter"
-  columns1[7][4] = "sys.class.xdsl.@line1.UpstreamSESPreviousQuarter"
-  columns1[8][4] = "sys.class.xdsl.@line1.DownstreamSESPreviousQuarter"
-  columns1[9][4] = "sys.class.xdsl.@line1.UpstreamUASPreviousQuarter"
-  columns1[10][4] = "sys.class.xdsl.@line1.DownstreamUASPreviousQuarter"
-  columns1[11][4] = "sys.class.xdsl.@line1.UpstreamLOSPreviousQuarter"
-  columns1[12][4] = "sys.class.xdsl.@line1.DownstreamLOSPreviousQuarter"
-  columns1[13][4] = "sys.class.xdsl.@line1.UpstreamLOFPreviousQuarter"
-  columns1[14][4] = "sys.class.xdsl.@line1.DownstreamLOFPreviousQuarter"
-  columns1[15][4] = "sys.class.xdsl.@line1.UpstreamLOMPreviousQuarter"
-  columns1[16][4] = "sys.class.xdsl.@line1.DownstreamLOMPreviousQuarter"
-
-  columns1[1][5] = "sys.class.xdsl.@line1.UpstreamFECCurrentDay"
-  columns1[2][5] = "sys.class.xdsl.@line1.DownstreamFECCurrentDay"
-  columns1[3][5] = "sys.class.xdsl.@line1.UpstreamCRCCurrentDay"
-  columns1[4][5] = "sys.class.xdsl.@line1.DownstreamCRCCurrentDay"
-  columns1[5][5] = "sys.class.xdsl.@line1.UpstreamESCurrentDay"
-  columns1[6][5] = "sys.class.xdsl.@line1.DownstreamESCurrentDay"
-  columns1[7][5] = "sys.class.xdsl.@line1.UpstreamSESCurrentDay"
-  columns1[8][5] = "sys.class.xdsl.@line1.DownstreamSESCurrentDay"
-  columns1[9][5] = "sys.class.xdsl.@line1.UpstreamUASCurrentDay"
-  columns1[10][5] = "sys.class.xdsl.@line1.DownstreamUASCurrentDay"
-  columns1[11][5] = "sys.class.xdsl.@line1.UpstreamLOSCurrentDay"
-  columns1[12][5] = "sys.class.xdsl.@line1.DownstreamLOSCurrentDay"
-  columns1[13][5] = "sys.class.xdsl.@line1.UpstreamLOFCurrentDay"
-  columns1[14][5] = "sys.class.xdsl.@line1.DownstreamLOFCurrentDay"
-  columns1[15][5] = "sys.class.xdsl.@line1.UpstreamLOMCurrentDay"
-  columns1[16][5] = "sys.class.xdsl.@line1.DownstreamLOMCurrentDay"
-
-  columns1[1][6] = "sys.class.xdsl.@line1.UpstreamFECPreviousDay"
-  columns1[2][6] = "sys.class.xdsl.@line1.DownstreamFECPreviousDay"
-  columns1[3][6] = "sys.class.xdsl.@line1.UpstreamCRCPreviousDay"
-  columns1[4][6] = "sys.class.xdsl.@line1.DownstreamCRCPreviousDay"
-  columns1[5][6] = "sys.class.xdsl.@line1.UpstreamESPreviousDay"
-  columns1[6][6] = "sys.class.xdsl.@line1.DownstreamESPreviousDay"
-  columns1[7][6] = "sys.class.xdsl.@line1.UpstreamSESPreviousDay"
-  columns1[8][6] = "sys.class.xdsl.@line1.DownstreamSESPreviousDay"
-  columns1[9][6] = "sys.class.xdsl.@line1.UpstreamUASPreviousDay"
-  columns1[10][6] = "sys.class.xdsl.@line1.DownstreamUASPreviousDay"
-  columns1[11][6] = "sys.class.xdsl.@line1.UpstreamLOSPreviousDay"
-  columns1[12][6] = "sys.class.xdsl.@line1.DownstreamLOSPreviousDay"
-  columns1[13][6] = "sys.class.xdsl.@line1.UpstreamLOFPreviousDay"
-  columns1[14][6] = "sys.class.xdsl.@line1.DownstreamLOFPreviousDay"
-  columns1[15][6] = "sys.class.xdsl.@line1.UpstreamLOMPreviousDay"
-  columns1[16][6] = "sys.class.xdsl.@line1.DownstreamLOMPreviousDay"
-
-  columns1[1][7] = "sys.class.xdsl.@line1.UpstreamFECSinceSync"
-  columns1[2][7] = "sys.class.xdsl.@line1.DownstreamFECSinceSync"
-  columns1[3][7] = "sys.class.xdsl.@line1.UpstreamCRCSinceSync"
-  columns1[4][7] = "sys.class.xdsl.@line1.DownstreamCRCSinceSync"
-  columns1[5][7] = "sys.class.xdsl.@line1.UpstreamESSinceSync"
-  columns1[6][7] = "sys.class.xdsl.@line1.DownstreamESSinceSync"
-  columns1[7][7] = "sys.class.xdsl.@line1.UpstreamSESSinceSync"
-  columns1[8][7] = "sys.class.xdsl.@line1.DownstreamSESSinceSync"
-  columns1[9][7] = "sys.class.xdsl.@line1.UpstreamUASSinceSync"
-  columns1[10][7] = "sys.class.xdsl.@line1.DownstreamUASSinceSync"
-  columns1[11][7] = "sys.class.xdsl.@line1.UpstreamLOSSinceSync"
-  columns1[12][7] = "sys.class.xdsl.@line1.DownstreamLOSSinceSync"
-  columns1[13][7] = "sys.class.xdsl.@line1.UpstreamLOFSinceSync"
-  columns1[14][7] = "sys.class.xdsl.@line1.DownstreamLOFSinceSync"
-  columns1[15][7] = "sys.class.xdsl.@line1.UpstreamLOMSinceSync"
-  columns1[16][7] = "sys.class.xdsl.@line1.DownstreamLOMSinceSync"
-  local dsl_stats1={}
-  for i=1, 16 do
-    local column = columns[i]
-    for i=2, 7 do
-      dsl_stats1[#dsl_stats+1]= column[i]
+local function readLineStats(line)
+  local base = "sys.class.xdsl.@" .. line .. "."
+  local paths = {}
+  for _, metric in ipairs(metrics) do
+    for _, window in ipairs(windows) do
+      paths[#paths + 1] = base .. metric[1] .. window[1]
     end
   end
-  local result = proxy.get(unpack(dsl_stats1)) or {}
-  if result ~= nil  and #result > 0 then
-    local temp1 = {}
-      for _,v in ipairs(result1) do
-      temp1[v.path..v.param] = v.value
-    end
-    for k = 2, #columns1[1] do
-      for ke = 1, #columns1 do
-        columns1[ke][k] = temp1 [columns1[ke][k]] or ""
-      end
-    end
+  local stats = {}
+  for _, item in ipairs(proxy.get(unpack(paths)) or {}) do
+    stats[item.param] = item.value
   end
-  xdsl_BitLoading1 = temp1[xdsl_BitLoading1]
-else
-  showBondingStats = false
+  -- Keep the counters available if this firmware lacks the elapsed-time mapping.
+  local durations = {}
+  for _, window in ipairs(windows) do
+    durations[#durations + 1] = base .. window[1] .. "Elapsed"
+  end
+  for _, item in ipairs(proxy.get(unpack(durations)) or {}) do
+    stats[item.param] = item.value
+  end
+
+  local headers = {{header = T"Parameters"}}
+  for _, window in ipairs(windows) do
+    local elapsed = tonumber(stats[window[1] .. "Elapsed"])
+    local label = elapsed and format("%s (%s)", window[2], post_helper.secondsToTime(elapsed)) or window[2]
+    headers[#headers + 1] = {header = label}
+  end
+  local columns = {}
+  for _, metric in ipairs(metrics) do
+    local row = {metric[2]}
+    for _, window in ipairs(windows) do
+      row[#row + 1] = stats[metric[1] .. window[1]] or ""
+    end
+    columns[#columns + 1] = row
+  end
+  return headers, columns
 end
 
--- Datarows Names
-local datarows ={}
-for i=1, 7 do
-    datarows[i]={}
+local function lineValue(path)
+  local result = proxy.get(path)
+  return result and result[1] and result[1].value
 end
 
-datarows[1]["header"] = T"Parameters"
-datarows[2]["header"] = T"Total"
-datarows[3]["header"] = T"Current Quarter"
-datarows[4]["header"] = T"Previous Quarter"
-datarows[5]["header"] = T"Current Day"
-datarows[6]["header"] = T"Previous Day"
-datarows[7]["header"] = T"Since Sync"
+local bonding = tostring(lineValue("sys.class.xdsl.@line0.BondingSupport")) == "1"
+local uptime = tonumber(lineValue("sys.class.xdsl.@line0.ShowtimeStart"))
+local datarows, columns = readLineStats("line0")
   ngx.print('\
 \
 ');  ngx.print(ui_helper.createHeader(T"Diagnostics DSL", true, true))   ngx.print('\
@@ -548,12 +300,13 @@ datarows[7]["header"] = T"Since Sync"
         local options1 = { tableid = "xdslstats1", canEdit = false, editing = false, minEntries =7 , maxEntries =17, createMsg = "Create new", canAdd = false, canDelete = false, newList = true, errmsg = nil}
         -- table that shows the Statistics data
 
-        ngx.print(ui_helper.createLabel(T"DSL Uptime", post_helper.secondsToTime(content["dsl_uptime"])))
+        if uptime then ngx.print(ui_helper.createLabel(T"DSL Uptime", post_helper.secondsToTime(uptime))) end
         ngx.print("</form>")
         ngx.print(ui_helper.createTable(datarows, columns, options))
-        if content["showBondingStats"] == "1" then
-          ngx.print(format('<legend>%s</legend>', T"DSL Bit Loading (Line 1)"))
-          ngx.print(ui_helper.createTable(datarows, columns1, options1))
+        if bonding then
+          local headers, secondLine = readLineStats("line1")
+          ngx.print(format('<legend>%s</legend>', T"DSL stats (Line 1)"))
+          ngx.print(ui_helper.createTable(headers, secondLine, options1))
         end
         ngx.print('\
     </fieldset>\
