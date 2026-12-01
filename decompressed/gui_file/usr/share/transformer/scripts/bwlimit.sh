@@ -5,8 +5,12 @@
 #   bwlimit.sh stop     remove every limit and restore Fast Cache
 #   bwlimit.sh status   show the state and the tc counters
 #
-# Download (internet -> device): HTB classes on the egress of the LAN bridge.
-# Upload   (device -> internet): policing on the ingress of the LAN bridge.
+# Download (towards the device): HTB classes on the egress of every bridge port.
+# Upload   (from the device):    policing on the ingress of every bridge port.
+# Working on the ports (not on the bridge itself) also limits the traffic that is
+# only bridged, as when the gateway is used as an access point. Traffic forwarded
+# between two Ethernet ports by the hardware switch never reaches Linux and
+# cannot be limited.
 # Devices are matched on their MAC address (inside the Ethernet header), so it
 # works with changing IP addresses and with IPv6 too.
 #
@@ -16,7 +20,8 @@
 TC="${TC_BIN:-tc}"
 STATUS_FILE="${BWLIMIT_STATUS:-/tmp/bwlimit.status}"
 STATE_DIR="${BWLIMIT_STATE:-/tmp}"
-MARK_INGRESS="$STATE_DIR/bwlimit.ingress"   # we created the ingress qdisc
+MARK_INGRESS="$STATE_DIR/bwlimit.ingress"   # .<port>: we created its ingress qdisc
+SYSNET="${BWLIMIT_SYSNET:-/sys/class/net}"
 MARK_FC="$STATE_DIR/bwlimit.fastcache"      # we turned Fast Cache off
 
 PRIO=7000
@@ -89,17 +94,46 @@ root_qdisc_line() {
   "$TC" qdisc show dev "$1" 2>/dev/null | grep ' root ' | head -n 1
 }
 
+lan_dev() {
+  local dev
+  dev="$(uci -q get bwlimit.config.lan_if)"
+  echo "${dev:-br-lan}"
+}
+
+# Ports of the bridge, or the interface itself when it is not a bridge
+lan_ports() {
+  local port found=""
+  for port in "$SYSNET/$1/brif/"*; do
+    [ -e "$port" ] || continue
+    found=1
+    echo "${port##*/}"
+  done
+  [ -n "$found" ] || echo "$1"
+}
+
 # Remove only what we created
-teardown() {
+teardown_dev() {
   local dev="$1"
   if root_qdisc_line "$dev" | grep -q "htb ${ROOT}:"; then
     "$TC" qdisc del dev "$dev" root >/dev/null 2>&1
   fi
   "$TC" filter del dev "$dev" parent ffff: prio $PRIO >/dev/null 2>&1
-  if [ -f "$MARK_INGRESS" ]; then
+  if [ -f "$MARK_INGRESS.$dev" ]; then
     "$TC" qdisc del dev "$dev" ingress >/dev/null 2>&1
+    rm -f "$MARK_INGRESS.$dev"
+  fi
+}
+
+teardown() {   # bridge
+  local dev
+  # an older version worked on the bridge itself
+  if [ -f "$MARK_INGRESS" ]; then
+    : > "$MARK_INGRESS.$1"
     rm -f "$MARK_INGRESS"
   fi
+  for dev in $( { echo "$1"; lan_ports "$1"; } | sort -u ); do
+    teardown_dev "$dev"
+  done
 }
 
 # Fast Cache lets routed flows skip tc, so limits would not apply to them
@@ -131,7 +165,7 @@ shape_download() {   # dev rules
   local err
 
   err="$("$TC" qdisc replace dev "$dev" root handle ${ROOT}: htb default $DEFAULT_MINOR 2>&1)" || {
-    set_status error "cannot create the download shaper: $err" 0
+    log "download shaper on $dev: $err"
     return 1
   }
   "$TC" class add dev "$dev" parent ${ROOT}: classid ${ROOT}:1 htb rate $LINK_RATE >/dev/null 2>&1
@@ -154,10 +188,9 @@ police_upload() {   # dev rules
 
   if ! "$TC" qdisc show dev "$dev" 2>/dev/null | grep -q 'qdisc ingress'; then
     "$TC" qdisc add dev "$dev" handle ffff: ingress >/dev/null 2>&1 || {
-      set_status error "cannot create the upload limiter (ingress)" 0
       return 1
     }
-    : > "$MARK_INGRESS"
+    : > "$MARK_INGRESS.$dev"
   fi
 
   echo "$rules" | while read -r mac down up; do
@@ -171,13 +204,17 @@ police_upload() {   # dev rules
   return 0
 }
 
+# Another shaper (for example the QoS service) already owns the egress of the port
+foreign_shaper() {
+  root_qdisc_line "$1" | grep -v "htb ${ROOT}:" | grep -q -E 'qdisc (htb|hfsc|cbq|prio|tbf|drr|cake|ets|mqprio) '
+}
+
 do_apply() {
-  local dev rules count down_rules up_rules conflict
+  local dev port rules count down_rules up_rules applied conflicts down_failed up_failed message
 
   command -v "$TC" >/dev/null 2>&1 || { set_status error "tc not found" 0; return 0; }
 
-  dev="$(uci -q get bwlimit.config.lan_if)"
-  [ -n "$dev" ] || dev="br-lan"
+  dev="$(lan_dev)"
   ip link show "$dev" >/dev/null 2>&1 || { set_status error "interface $dev not found" 0; return 0; }
 
   teardown "$dev"
@@ -198,26 +235,42 @@ do_apply() {
   down_rules="$(echo "$rules" | awk '$2 > 0')"
   up_rules="$(echo "$rules" | awk '$3 > 0')"
 
-  conflict=""
-  if [ -n "$down_rules" ]; then
-    # Another shaper (for example the QoS service) already owns the egress of this interface
-    if root_qdisc_line "$dev" | grep -q -E 'qdisc (htb|hfsc|cbq|prio|tbf|drr|cake|ets|mqprio) '; then
-      conflict="download limits skipped: $dev already has another traffic shaper (QoS enabled?)"
-      down_rules=""
+  applied=""
+  conflicts=""
+  down_failed=""
+  up_failed=""
+  for port in $(lan_ports "$dev"); do
+    if [ -n "$down_rules" ]; then
+      if foreign_shaper "$port"; then
+        conflicts="$conflicts $port"
+      elif shape_download "$port" "$rules"; then
+        applied=1
+      else
+        down_failed="$down_failed $port"
+      fi
     fi
-  fi
+    if [ -n "$up_rules" ]; then
+      if police_upload "$port" "$rules"; then
+        applied=1
+      else
+        up_failed="$up_failed $port"
+      fi
+    fi
+  done
 
-  [ -n "$down_rules" ] && { shape_download "$dev" "$rules" || return 0; }
-  [ -n "$up_rules" ] && { police_upload "$dev" "$rules" || { teardown "$dev"; return 0; }; }
-
-  if [ -n "$down_rules" ] || [ -n "$up_rules" ]; then
+  if [ -n "$applied" ]; then
     fastcache_off
   else
     fastcache_restore
   fi
 
-  if [ -n "$conflict" ]; then
-    set_status error "$conflict" "$count"
+  message=""
+  [ -z "$conflicts" ] || message="download limits skipped, another traffic shaper (QoS enabled?) on:$conflicts. "
+  [ -z "$down_failed" ] || message="${message}cannot create the download shaper on:$down_failed. "
+  [ -z "$up_failed" ] || message="${message}cannot create the upload limiter on:$up_failed."
+
+  if [ -n "$message" ]; then
+    set_status error "$message" "$count"
   else
     set_status active "limits applied on $dev" "$count"
   fi
@@ -225,23 +278,20 @@ do_apply() {
 }
 
 do_stop() {
-  local dev
-  dev="$(uci -q get bwlimit.config.lan_if)"
-  [ -n "$dev" ] || dev="br-lan"
-  command -v "$TC" >/dev/null 2>&1 && teardown "$dev"
+  command -v "$TC" >/dev/null 2>&1 && teardown "$(lan_dev)"
   fastcache_restore
   set_status inactive "stopped" 0
 }
 
 do_status() {
-  local dev
-  dev="$(uci -q get bwlimit.config.lan_if)"
-  [ -n "$dev" ] || dev="br-lan"
+  local port
   cat "$STATUS_FILE" 2>/dev/null
-  echo "--- download classes ($dev)"
-  "$TC" -s class show dev "$dev" 2>/dev/null
-  echo "--- upload filters ($dev)"
-  "$TC" -s filter show dev "$dev" parent ffff: 2>/dev/null
+  for port in $(lan_ports "$(lan_dev)"); do
+    echo "--- download classes ($port)"
+    "$TC" -s class show dev "$port" 2>/dev/null
+    echo "--- upload filters ($port)"
+    "$TC" -s filter show dev "$port" parent ffff: 2>/dev/null
+  done
 }
 
 case "$1" in
