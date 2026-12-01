@@ -11,6 +11,48 @@ LUA = shutil.which("lua")
 
 @unittest.skipUnless(LUA, "Lua interpreter required")
 class XdslDiagnostics(unittest.TestCase):
+    def test_hlog_reuses_one_snapshot_for_all_bands(self):
+        mapping = ROOT / "usr/share/transformer/mappings/rpc/xdslctl.map"
+        script = r'''
+local now, commands, mapping = 10, {}
+local outputs = {
+  show = "Mode: VDSL2\n",
+  pbParams = "Medley Phase (Final) Band Plan\nUS: (0,1) (4,5)\nDS: (2,3) (6,7)\n",
+  Hlog = string.rep("header\n", 8) ..
+         "0 -12.3 dB\n1 -96.0 dB\n2 -25.0\n3 unavailable\n4 -45.0\n",
+}
+os.time = function() return now end
+io.popen = function(command)
+  local arg = assert(command:match("^xdslctl info %-%-(%w+)$"))
+  commands[arg] = (commands[arg] or 0) + 1
+  local file = assert(io.tmpfile())
+  file:write(outputs[arg] or "")
+  file:seek("set")
+  return file
+end
+register = function(value) mapping = value end
+package.preload.lasync = function() return {} end
+dofile(PATH)
+local function get(name) return mapping.get(mapping, name) end
+assert(get("HlogScanBand") == "5")
+assert(get("HlogUs1") == "-12.3,NaN,")
+assert(get("HlogDs1") == tostring(tonumber("-25.0")) .. ",NaN,")
+assert(get("UsBandNumber") == "2")
+assert(commands.Hlog == 1 and commands.show == 1 and commands.pbParams == 1)
+
+now = 20
+outputs.Hlog = ""
+outputs.pbParams = "Medley Phase (Final) Band Plan\n"
+assert(get("HlogScanBand") == "0")
+assert(get("UsBandNumber") == "0")
+assert(commands.Hlog == 2 and commands.pbParams == 2)
+'''
+        result = subprocess.run(
+            [LUA, "-"], input=f"PATH = {str(mapping)!r}\n" + script,
+            text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_stats_use_the_requested_line_direction_and_interval(self):
         modal = (ROOT / "www/docroot/modals/diagnostics-xdsl-modal.lp").read_text()
         reader = modal[modal.index("local windows ="):modal.index("local function lineValue")]

@@ -17,6 +17,7 @@ local models = {
  ["TG789vac v3"] = "AGTEF", --just because have similar aspect for image
  ["Technicolor TG788vn"] = "TG788vn",
  ["MediaAccess TG788vn v2"] = "TG788vn",
+ ["MediaAccess TG788v v3"] = "TG788v3",
  ["Technicolor DJA0230TLS"] = "DJA0230",
  ["Technicolor DJA0231"] = "DJA0231",
 }

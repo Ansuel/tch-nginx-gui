@@ -300,7 +300,46 @@ check_xtm_atmwan() {
   fi
 }
 
+install_cwmp_start_guard() (
+  script="$1"
+  entry="$2"
+  insertion="$3"
+  guard='  [ "$(uci -q get cwmpd.cwmpd_config.state)" = "0" ] && return 0'
+
+  [ -f "$script" ] || exit 0
+  grep -F -x "$guard" "$script" >/dev/null && exit 0
+  [ "$(grep -c "$entry" "$script")" = 1 ] || exit 1
+
+  patched="$(mktemp "${script}.XXXXXX")" || exit 1
+  if cp -p "$script" "$patched" &&
+    sed "/$entry/$insertion\\
+$guard" "$script" > "$patched" &&
+    sh -n "$patched" && mv -f "$patched" "$script"; then
+    exit 0
+  fi
+  rm -f "$patched"
+  exit 1
+)
+
+patch_cwmp_init_scripts() {
+  install_cwmp_start_guard "$1/cwmpd" \
+    '^[[:space:]]*start_service[[:space:]]*([[:space:]]*)[[:space:]]*{[[:space:]]*$' a ||
+    logecho "Could not install CWMP start guard"
+
+  # Older firmware registers CWMP from a separate boot script after waiting for VoIP.
+  install_cwmp_start_guard "$1/cwmpdboot" \
+    '^[[:space:]]*procd_open_service[[:space:]]' i ||
+    logecho "Could not install legacy CWMP boot guard"
+}
+
 check_isp_config() {
+  if [ -x /etc/init.d/cwmpd ]; then
+    patch_cwmp_init_scripts /etc/init.d
+    if [ "$(uci -q get cwmpd.cwmpd_config.state)" = "0" ]; then
+      /usr/share/transformer/scripts/ispConfigHelper.sh cwmp ||
+        logecho "Could not stop disabled CWMP service"
+    fi
+  fi
   /usr/share/transformer/scripts/ispConfigHelper.sh refresh
 }
 

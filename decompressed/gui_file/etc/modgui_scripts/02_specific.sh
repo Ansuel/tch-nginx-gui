@@ -290,7 +290,7 @@ remove_stale_guest_wep_keys() {
 }
 
 ledfw_rework_TG788() {
-  if [ ! "$(uci get -q button.info)" ] || [ "$(uci get -q button.info)" = "BTN_3" ]; then
+  if [ ! "$(uci get -q button.info)" ]; then
     logecho "Setting up status (wifi) button..."
     uci del button.easy_reset
     uci set button.info=button
@@ -306,7 +306,6 @@ ledfw_rework_TG788() {
     uci commit ledfw
   fi
 
-  ledfw_extract "TG788"
 }
 
 ledfw_rework_TG799() {
@@ -356,7 +355,9 @@ ledfw_rework_TG800() {
 
 install_specific() {
   logecho "Applying specific model fixes..."
-  /usr/share/transformer/scripts/appInstallRemoveUtility.sh install specificapp "$1"
+  if ! /usr/share/transformer/scripts/appInstallRemoveUtility.sh install specificapp "$1"; then
+    logecho_always "Specific app $1 could not be installed. Retry online or upload the package from the Mod GUI card."
+  fi
 }
 
 remove_wizard_5ghz() {
@@ -407,8 +408,8 @@ if [ -z "${device_type##*DGA4331*}" ]; then
   disable_unsupported_wifi_power_bypass
   ledfw_extract "DGA4331"
 fi
-[ -z "${device_type##*TG788*}" ] && ledfw_extract "TG788"
-[ -z "${device_type##*TG788*}" ] && ledfw_rework_TG788
+[ -z "${device_type##*TG788vn*}" ] && ledfw_extract "TG788"
+[ -z "${device_type##*TG788vn*}" ] && ledfw_rework_TG788
 [ -z "${device_type##*TG789*}" ] && ledfw_extract "TG789"
 [ -z "${device_type##*TG589*}" ] && ledfw_rework_TG799
 [ -z "${device_type##*TG799*}" ] && ledfw_rework_TG799

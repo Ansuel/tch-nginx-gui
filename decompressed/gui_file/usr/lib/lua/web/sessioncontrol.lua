@@ -115,17 +115,19 @@ local function expand_rulesets()
     if type(ruleset.rules) == "table" then
       for _, rulename in pairs(ruleset.rules) do
         local rule = s_rules[rulename]
-        -- A corresponding rule is found, expand it.
         if rule then
-          if not ruleset[rule.target] then
-            ruleset[rule.target] = {}
-          end
-          if type(rule.roles) ~= "table" then
+          local target = rule.target
+          if type(target) ~= "string" or not target:match("^/") then
+            ngx.log(ngx.ERR, "Option 'target' for the rule " .. rulename .. " is invalid")
+          elseif type(rule.roles) ~= "table" then
             ngx.log(ngx.ERR, "Option 'roles' for the rule " .. rulename .. " is invalid")
             ngx.exit(ngx.HTTP_INTERNAL_SERVER_ERROR)
-          end
-          for _, role in pairs(rule.roles) do
-            ruleset[rule.target][role] = true
+          else
+            local roles = ruleset[target] or {}
+            for _, role in pairs(rule.roles) do
+              roles[role] = true
+            end
+            ruleset[target] = roles
           end
         end
       end

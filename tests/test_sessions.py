@@ -110,6 +110,31 @@ class Sessions(unittest.TestCase):
             text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_rule_without_target_does_not_break_other_permissions(self):
+        self.run_lua(r'''
+local dm = require('datamodel')
+local get = dm.get
+dm.get = function(path)
+  local rows = get(path)
+  local function add(path, param, value)
+    rows[#rows+1] = {path=path, param=param, value=value}
+  end
+  for _, name in ipairs({'broken', 'valid'}) do
+    add('uci.web.ruleset.@main.rules.', '1', name)
+  end
+  add('uci.web.rule.@broken.roles.', '1', 'admin')
+  add('uci.web.rule.@valid.', 'target', '/valid.lp')
+  add('uci.web.rule.@valid.roles.', '1', 'guest')
+  return rows
+end
+local control = controller()
+assert(control.getmgr())
+local rules = control.getruleset('main')
+assert(rules['/valid.lp'].guest and not rules['/valid.lp'].admin)
+assert(not rules['/broken.lp'])
+assert(logs[1]:find("target", 1, true) and logs[1]:find("broken", 1, true))
+''')
+
     def test_expired_sessions_free_capacity_in_same_request(self):
         self.run_lua(r'''
 for _, perIP in ipairs({false, true}) do
