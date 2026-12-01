@@ -110,6 +110,7 @@ stateMachines = {
             },
         },
         patterns_depend_on = {  -- if ambient inactive, doesn't light.
+            ambient_loop = {"ambient_status","fw_upgrade"},
             ambient_on = {"ambient_status","fw_upgrade"},
         },
     },
