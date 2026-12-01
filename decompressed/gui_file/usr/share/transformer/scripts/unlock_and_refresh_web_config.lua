@@ -165,6 +165,7 @@ local card_check_rule = {
 	{ name = 'asterisk_card', card = '008_asterisk.lp', modal = 'asteriskprofilemodal' },
 	{ name = 'telephony_card', card = '008_telephony.lp', modal = 'mmpbxglobalmodal' },
 	{ name = 'diagnostics_card', card = '009_diagnostics.lp', modal = 'diagnosticspingmodal' },
+	{ name = 'bwlimit_card', card = '009_bwlimit.lp', modal = 'bwlimitmodal' },
 	{ name = 'extensions_card', card = '009_extensions.lp', modal = 'applicationsmodal' },
 	{ name = 'assistance_card', card = '010_assistance.lp', modal = 'assistancemodal' },
 	{ name = 'lte_card', card = '010_lte.lp', modal = 'ltemodal' },
