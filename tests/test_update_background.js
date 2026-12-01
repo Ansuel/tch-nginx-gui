@@ -31,6 +31,7 @@ const context = {$, KoRequest: {}, gui_var: {gui_updated:'updated',gui_outdated:
   setInterval(fn) {timers.set(++counter,fn); return counter;}, clearInterval(id) {timers.delete(id);}};
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('\tfunction linkCheckUpdate()'),source.indexOf('\n\tfunction freshStyle')),context);
+vm.runInContext(source.slice(source.indexOf('\tfunction clearKoInterval()'), source.indexOf('\n\tfunction restartKoInterval()')), context);
 context.linkCheckUpdate();
 const event = {preventDefault(){},stopPropagation(){}};
 function click() {handlers['.check_update'](event);}
@@ -45,10 +46,18 @@ click(); requests[3].reject({responseJSON:{error:'busy'}}); assert.equal(errors.
 click(); requests[4].resolve({success:true}); requests[5].resolve({state:'Complete',new_version_text:'9.9.0 STABLE'});
 assert.equal(label,'outdated'); assert(!spinning); assert.equal(timers.size,0);
 assert.equal(cardLabel,'Versione GUI disponibile: 9.9.0 STABLE'); assert(!upgradeHidden);
+let cardPollingAborted = false;
+context.KoRequest.CardInterval = {
+  interval: context.setInterval(() => {}),
+  abort() { cardPollingAborted = true; },
+};
+context.clearKoInterval();
+assert.equal(timers.size, 0);
+assert(cardPollingAborted);
 click(); requests[6].resolve({success:true}); requests[7].resolve({state:'Complete',new_version_text:'Unknown'});
 assert.equal(label,'updated'); assert(!spinning);
 assert.equal(cardLabel,'updated'); assert(upgradeHidden);
 click(); requests[8].resolve({success:true}); requests[9].reject({status:0}); assert(!spinning); assert.equal(timers.size,0);
 click(); requests[10].resolve({success:true}); now=100000; timers.values().next().value(); assert(!spinning); assert.equal(timers.size,0);
 assert.equal(modal,0);
-console.log('Background update: acceptance, duplicates, error, success, network failure and deadline passed');
+console.log('Background update: acceptance, duplicates, error, success, view cleanup, network failure and deadline passed');

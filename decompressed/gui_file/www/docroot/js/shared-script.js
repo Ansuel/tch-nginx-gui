@@ -64,7 +64,7 @@ var modgui = modgui || {};
 		return false;
 	}
 
-	function createAjaxUpdateCard(CardIdRefresh, ajaxLink, IntervalVar, RefreshTime, CustomRefreshFunction, deferFirstRefresh) {
+	function createAjaxUpdateCard(CardIdRefresh, ajaxLink, IntervalVar, RefreshTime, CustomRefreshFunction, deferFirstRefresh, skipBindings) {
         var element = document.getElementById(CardIdRefresh);
         if (!element) return;
         var previous = KoRequest[IntervalVar];
@@ -72,11 +72,13 @@ var modgui = modgui || {};
 
         var ElementBinding = {};
         var ElementBindingList = [];
-        $("#" + CardIdRefresh).find("[data-bind]").each(function () {
-            var observable = $(this).data("bind").split(":")[1].trim();
-            ElementBindingList.push(observable);
-            ElementBinding[observable] = ko.observable();
-        });
+        if (!skipBindings) {
+            $("#" + CardIdRefresh).find("[data-bind]").each(function () {
+                var observable = $(this).data("bind").split(":")[1].trim();
+                ElementBindingList.push(observable);
+                ElementBinding[observable] = ko.observable();
+            });
+        }
 
         var registration = {};
         var custom = typeof CustomRefreshFunction === "function";
@@ -156,7 +158,7 @@ var modgui = modgui || {};
             if (typeof previous.abort === "function") previous.abort();
         }
         if (!deferFirstRefresh) refresh(ElementBinding);
-        if (custom) applyBindings();
+        if (custom && !skipBindings) applyBindings();
         registration.interval = setInterval(refresh, RefreshTime, ElementBinding);
     }
 
@@ -177,7 +179,7 @@ var modgui = modgui || {};
 			function finish(error) {
 				if (KoRequest.CheckVer !== registration) return;
 				clearInterval(registration.interval);
-				KoRequest.CheckVer = null;
+				delete KoRequest.CheckVer;
 				$(".check_update_spinner").removeClass("fa-spin");
 				if (error) $("<span>").addClass("check_update_error text-error").attr("role", "alert").text(error).appendTo(link.parent());
 			}
@@ -576,7 +578,8 @@ var modgui = modgui || {};
         if (Date.now() - lastFetch >= lifetime * 1000) resourceSamples = [];
         render();
         updateScrolling();
-        module.createAjaxUpdateCard(cardId, null, cardId + "ChartsInterval", 1000, refresh);
+        // The numeric summaries on the same card own their Knockout bindings.
+        module.createAjaxUpdateCard(cardId, null, cardId + "ChartsInterval", 1000, refresh, false, true);
     }
 
     module.initResourceCharts = initResourceCharts;

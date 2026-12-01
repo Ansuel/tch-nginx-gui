@@ -35,10 +35,12 @@ const context = {
         observe() {}
         disconnect() {}
     },
-    modgui: {createAjaxUpdateCard: (id, _, name, interval, next) => {
+  modgui: {createAjaxUpdateCard: (id, _, name, interval, next, deferFirstRefresh, skipBindings) => {
         assert.strictEqual(id, activeId);
         assert.strictEqual(name, id + 'ChartsInterval');
         assert.strictEqual(interval, 1000);
+    assert.strictEqual(deferFirstRefresh, false);
+    assert.strictEqual(skipBindings, true);
         refresh = next;
     }},
     Chart: function (canvas, config) {
