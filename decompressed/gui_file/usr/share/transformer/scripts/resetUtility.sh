@@ -93,6 +93,10 @@ resetConfig() {
 }
 
 resetCwmp() {
+	[ "$(uci -q get cwmpd.cwmpd_config.state)" = "1" ] || {
+		echo "Enable CWMP before forcing provisioning." >&2
+		return 1
+	}
 	[ "$(pgrep "cwmpd")" ] && /etc/init.d/cwmpd stop
 	[ -f /etc/cwmpd.db ] && rm /etc/cwmpd.db
 	[ "$(uci get -q env.var.provisioning_code)" ] && uci del env.var.provisioning_code

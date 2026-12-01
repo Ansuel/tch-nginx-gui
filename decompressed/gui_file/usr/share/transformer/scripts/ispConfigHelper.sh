@@ -236,14 +236,9 @@ cwmp_specific_FASTWEB() {
       #Fastweb will autoconfigure acs username and password with empty acs_url
       #Make the device think is first power on by removing cwmpd db
       [ -f /etc/cwmpd.db ] && rm /etc/cwmpd.db
-      uci set cwmpd.cwmpd_config.acs_url=""
-      uci commit cwmpd
-      /etc/init.d/cwmpd enable
-      if [ ! "$(pgrep "cwmpd")" ]; then
-        /etc/init.d/cwmpd start
-      else
-        /etc/init.d/cwmpd restart
-      fi
+      uci set cwmpd.cwmpd_config.acs_url="" || return 1
+      uci commit cwmpd || return 1
+      apply_cwmp_service restart
     fi
   fi
 }
@@ -287,21 +282,12 @@ cwmp_specific_TIM() {
 
     #Make the device think is first power on by removing cwmpd db
     [ -f /etc/cwmpd.db ] && rm /etc/cwmpd.db
-    uci set cwmpd.cwmpd_config.acs_url="$detected_acs"
+    uci set cwmpd.cwmpd_config.acs_url="$detected_acs" || return 1
     if [ "$(uci get -q cwmpd.cwmpd_config.interface)" != "wan" ]; then
-      uci set cwmpd.cwmpd_config.interface='wan'
+      uci set cwmpd.cwmpd_config.interface='wan' || return 1
     fi
-    uci commit cwmpd
-    if [ "$(uci get -q cwmpd.cwmpd_config.acs_url)" = "None" ]; then
-      [ "$(pgrep "cwmpd")" ] && /etc/init.d/cwmpd stop
-    else
-      /etc/init.d/cwmpd enable
-      if [ ! "$(pgrep "cwmpd")" ]; then
-        /etc/init.d/cwmpd start
-      else
-        /etc/init.d/cwmpd restart
-      fi
-    fi
+    uci commit cwmpd || return 1
+    apply_cwmp_service restart
   fi
 }
 
@@ -334,11 +320,11 @@ setup_ISP() {
     check_clean Fastweb
     [ "$(uci get -q mmpbxrvsipnet.sip_net.user_param_value)" ] && uci del mmpbxrvsipnet.sip_net.user_param_value
     firewall_specific_sip_rules_FASTWEB
-    cwmp_specific_FASTWEB
+    cwmp_specific_FASTWEB || return 1
     ;;
   TIM)
     check_clean TIM
-    cwmp_specific_TIM
+    cwmp_specific_TIM || return 1
     uci set modgui.var.ppp_mgmt="$(uci -q get env.var.serial)-$(uci -q get env.var.oui)@00000.aliceres.mgmt"
     uci set modgui.var.ppp_realm_ipv6="$(uci -q get env.var.serial)-$(uci -q get env.var.oui)@alice6.it"
     if [ ! "$(uci get -q dhcp.dnsmasq.server)" ]; then
@@ -355,12 +341,9 @@ setup_ISP() {
   Other)
     check_clean Other
     if [ "$(uci -q get modgui.var.isp_autodetect)" = "1" ]; then #this disable cwmpd if it's not known ISP...
-      uci set cwmpd.cwmpd_config.state='0'
-      uci commit cwmpd
-      if [ -f /var/run/cwmpd.pid ]; then
-        /etc/init.d/cwmpd stop
-      fi
-      /etc/init.d/cwmpd disable
+      uci set cwmpd.cwmpd_config.state='0' || return 1
+      uci commit cwmpd || return 1
+      apply_cwmp_service || return 1
     fi
     ;;
   *)
@@ -548,21 +531,21 @@ apply_cwmp_service() {
   # Apply the GUI state to the service as well as the protocol configuration.
   case "$(uci -q get cwmpd.cwmpd_config.state)" in
     0)
-      /etc/init.d/cwmpd disable || exit 1
+      /etc/init.d/cwmpd disable || return 1
       /etc/init.d/cwmpd stop
       ;;
     1)
-      /etc/init.d/cwmpd enable || exit 1
+      /etc/init.d/cwmpd enable || return 1
       # Older rc.common scripts may not implement the procd 'running' command.
       if pidof cwmpd >/dev/null 2>&1 || /etc/init.d/cwmpd running >/dev/null 2>&1; then
-        /etc/init.d/cwmpd reload
+        /etc/init.d/cwmpd "${1:-reload}"
       else
         /etc/init.d/cwmpd start
       fi
       ;;
     *)
       echo "Invalid CWMP state" >&2
-      exit 1
+      return 1
       ;;
   esac
 }
@@ -634,7 +617,7 @@ isp) isp_policy ;;
 gre|pnp) isp_apply "$1" ;;
 sync) sync_services ;;
 cwmp)
-  apply_cwmp_service
+    apply_cwmp_service
   ;;
 samba)
   apply_samba_service "$2"
