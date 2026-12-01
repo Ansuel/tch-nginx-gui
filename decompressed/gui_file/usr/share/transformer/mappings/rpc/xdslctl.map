@@ -68,36 +68,9 @@ xdslctl_.objectType.parameters["DslFirmwareVersion"] = {access = "readWrite", ty
 
 local cache = {}
 
-local function sleep(sec)
-	if require("modgui").isModuleAvailable("socket") then
-		require("socket").sleep(sec)
-	else
-		os.execute("sleep " .. tonumber(sec))
-	end
-end
-
-local function call_popen(cmd, mode)
-	local output = popen(cmd, mode)
-
-	if not output then
-		return nil
-	end
-
-	while (not output:read(0) == "") do
-		output:close()
-		sleep(5)
-		output = popen(cmd, mode)
-		if not output then
-			return nil
-		end
-	end
-
-	return output
-end
-
 local function xdslmode(dtype)
 	local showdatacmd = ("xdslctl info --show")
-	local showdata = call_popen(showdatacmd, "r")
+	local showdata = popen(showdatacmd, "r")
 	local showline
 	local result
 	if not showdata then
@@ -124,78 +97,67 @@ local function xdslmode(dtype)
 	return result or "Not Found"
 end
 
-local function pbParams_find(bandtype)
-	local cmd = ("xdslctl info --pbParams")
-	local pbfile = call_popen(cmd, "r")
-	local pbstring = ""
-	if not pbfile then
-		return
-	end
-	for pbline in pbfile:lines() do
-		if pbline:match("Medley Phase %(Final%) Band Plan") then
-			if (bandtype == "Ds") then
-				pbfile:read("*l")
+local function get_band_plan()
+	local file = popen("xdslctl info --pbParams")
+	local upstream, downstream = "", ""
+	if file then
+		for line in file:lines() do
+			if line:match("Medley Phase %(Final%) Band Plan") then
+				upstream = file:read("*l") or ""
+				downstream = file:read("*l") or ""
+				break
+			elseif line:match("VDSL Port Details") then
+				break
 			end
-			pbstring = pbfile:read("*l")
-			break
-		elseif pbline:match("VDSL Port Details") then
-			break
 		end
+		file:close()
 	end
-
-	pbfile:close()
-
-	if (bandtype == "Us") then
-		local First_US_band = tonumber((pbstring:match("%([0-9]+,"):gsub("%(", ""):gsub(",", "")))
-		local Us_band_num = select(2, pbstring:gsub("%(", ""))
-		if (Us_band_num == 3) and (First_US_band > 100) then
-			pbstring = pbstring:gsub(":", ": (0,32)") --handle strange case when onu disable US0
-		end
+	local first_us_band = tonumber(upstream:match("%((%d+),"))
+	local us_band_count = select(2, upstream:gsub("%(", ""))
+	if us_band_count == 3 and first_us_band and first_us_band > 100 then
+		upstream = upstream:gsub(":", ": (0,32)", 1) -- The DSLAM disabled US0.
 	end
-
-	return pbstring
+	return upstream, downstream
 end
 
-local function parase_pbParams(bandtype, dtype)
-	local pbstring = cache["pbLine" .. bandtype] or pbParams_find(bandtype) or ""
-	pbstring = pbstring:gsub("[\n\r]+", "")
-	local bandlist = {}
-	local bandnumber = 0
-	for band in pbstring:gmatch("%((.-)%)") do
-		if dtype == "BandNumber" then
-			bandnumber = bandnumber + 1
-		else
-			bandlist[#bandlist + 1] = band
-		end
+local function parse_band_plan(line)
+	local bands = {}
+	for band in line:gmatch("%((.-)%)") do
+		bands[#bands + 1] = band
 	end
+	return bands
+end
 
-	if dtype == "BandNumber" then
-		return tostring(bandnumber)
-	else
-		cache["pbBand" .. bandtype] = bandlist
+local function refresh_band_cache()
+	local now = os.time()
+	if cache.sampled and now >= cache.sampled and now - cache.sampled < 5 then
 		return
 	end
+	cache = { dslmode = xdslmode("mode") }
+	if not cache.dslmode:match("G%.DMT") and not cache.dslmode:match("ADSL") and cache.dslmode ~= "Not Found" then
+		local upstream, downstream = get_band_plan()
+		cache.pbBandUs = parse_band_plan(upstream)
+		cache.pbBandDs = parse_band_plan(downstream)
+	end
+	cache.sampled = os.time()
 end
 
--- Reset cache if dsl is not up. This should fix some problems when connection goes up
--- after this mapper gets loaded
-if cache["dslmode"] and (cache["dslmode"] == "Not Found") then
-	cache = {}
-end
-
--- Alwayse cache dslmode since it's called many times in the script
-if not cache["dslmode"] then
-	cache["dslmode"] = xdslmode("mode")
-end
-
-if
-	cache["dslmode"] and not cache["dslmode"]:match("G%.DMT") and not cache["dslmode"]:match("ADSL") and
-		not cache["dslmode"]:match("Not Found")
- then
-	cache["pbLineUs"] = pbParams_find("Us")
-	cache["pbLineDs"] = pbParams_find("Ds")
-	parase_pbParams("Us")
-	parase_pbParams("Ds")
+local hlog_sample, hlog_sampled
+local function hlog_lines()
+	-- The chart requests one scan and each band separately through Transformer.
+	local now = os.time()
+	if not hlog_sampled or now < hlog_sampled or now - hlog_sampled >= 10 then
+		local file = popen("xdslctl info --Hlog")
+		hlog_sample = file and file:read("*a") or ""
+		if file then
+			file:close()
+		end
+		if hlog_sample ~= "" and hlog_sample:sub(-1) ~= "\n" then
+			hlog_sample = hlog_sample .. "\n"
+		end
+		hlog_sampled = os.time()
+	end
+	return hlog_sample:gmatch("([^\n]*)\n")
 end
 
 local function xdslband(band_request, dtype, bandtype)
@@ -293,46 +255,48 @@ local function xdslctlget(dtype, request, band, bandtype, split)
 		bandend = tonumber(cache[bandtype .. band .. "Final"] or xdslband(band, "Final", bandtype)) or -1
 	end
 
-	local cmd = "xdslctl info --" .. request
-
-	local infofile = call_popen(cmd, "r")
-
-	if not infofile then
-		return data
+	local infofile, lines
+	if request == "Hlog" then
+		lines = hlog_lines()
+	else
+		infofile = popen("xdslctl info --" .. request)
+		if infofile then
+			lines = infofile:lines()
+		end
 	end
-
-	for line in infofile:lines() do
-		if lineread >= (bandstart + 8) and lineread <= (bandend + 8) then
-			if not (dtype == "scanband") then
-				if lineread > (bandend + 8) then
-					break
-				end
+	if lines then
+		for line in lines do
+			if dtype ~= "scanband" and lineread > bandend + 8 then
+				break
+			end
+			if dtype ~= "scanband" and lineread >= bandstart + 8 then
 				if dtype == "data" then
 					if request == "Hlog" then
-						line = line:gsub("(.*)-", ""):sub(1, -4) or 0
-						if (tonumber(line * -1) > -96) then
-							data[#data + 1] = format("-%s,", line)
+						local value = tonumber(line:match("(%-%d+%.?%d*)%s*[dD]?[bB]?%s*$"))
+						if value and value > -96 then
+							data[#data + 1] = format("%s,", value)
 						else
 							data[#data + 1] = "NaN,"
 						end
 					elseif request == "QLN" then
-						line = line:gsub("(.*)-", ""):sub(1, -4) or 0
-						if (tonumber(line * -1) > -160) then
-							data[#data + 1] = format("-%s,", line)
+						local value = line:gsub("(.*)-", ""):sub(1, -4)
+						local numeric = tonumber(value)
+						if numeric and numeric < 160 then
+							data[#data + 1] = format("-%s,", value)
 						else
 							data[#data + 1] = "NaN,"
 						end
 					elseif request == "SNR" then
-						line = line:sub(-8):gsub("%s*", ""):sub(1, -3) or 0
-						if (tonumber(line) > 0) then
-							data[#data + 1] = format("%s,", line)
+						local value = line:sub(-8):gsub("%s*", ""):sub(1, -3)
+						if (tonumber(value) or 0) > 0 then
+							data[#data + 1] = format("%s,", value)
 						else
 							data[#data + 1] = "NaN,"
 						end
 					elseif request == "Bits" then
-						line = line:sub(-2):gsub("%s*", "") or 0
-						if (tonumber(line) > 0) then
-							data[#data + 1] = format("%s,", line)
+						local value = line:sub(-2):gsub("%s*", "")
+						if (tonumber(value) or 0) > 0 then
+							data[#data + 1] = format("%s,", value)
 						else
 							data[#data + 1] = "NaN,"
 						end
@@ -341,15 +305,16 @@ local function xdslctlget(dtype, request, band, bandtype, split)
 					scannedband = scannedband + 1
 				end
 			end
+			lineread = lineread + 1
 		end
-		lineread = lineread + 1
 	end
-	infofile:close()
-
+	if infofile then
+		infofile:close()
+	end
 	if dtype == "data" then
 		return concat(data) or ""
 	elseif dtype == "scanband" then
-		return tostring(lineread - 8)
+		return tostring(math.max(0, lineread - 8))
 	elseif dtype == "scannedband" then
 		return tostring(scannedband)
 	end
@@ -360,7 +325,7 @@ local function xdslctlDslamInfo(itype)
 	local result = ""
 	local chipset
 
-	local vendor_info = call_popen(cmd)
+	local vendor_info = popen(cmd)
 
 	if not vendor_info then
 		return result
@@ -411,7 +376,7 @@ local function xdslctlVersion(type)
 	local result = ""
 	local firm_ver, kmod_ver
 
-	local version_info = call_popen(cmd)
+	local version_info = popen(cmd)
 
 	if not version_info then
 		return ""
@@ -437,27 +402,7 @@ local function get(mapping, paramName, key)
 		return xdslctlVersion(paramName)
 	end
 
-	-- Check cache at every get
-	-- Reset cache if dsl is not up. This should fix some problems when connection goes up
-	-- after this mapper gets loaded
-	if cache["dslmode"] and (cache["dslmode"] == "Not Found") then
-		cache = {}
-	end
-
-	-- Alwayse cache dslmode since it's called many times in the script
-	if not cache["dslmode"] then
-		cache["dslmode"] = xdslmode("mode")
-	end
-
-	if
-		cache["dslmode"] and not cache["dslmode"]:match("G%.DMT") and not cache["dslmode"]:match("ADSL") and
-			not cache["dslmode"]:match("Not Found")
-	 then
-		cache["pbLineUs"] = pbParams_find("Us")
-		cache["pbLineDs"] = pbParams_find("Ds")
-		parase_pbParams("Us")
-		parase_pbParams("Ds")
-	end
+	refresh_band_cache()
 
 	if not paramName:match("DslMode") and cache["dslmode"] and (cache["dslmode"] == "Not Found") then
 		return "" --return empty on every value
@@ -516,9 +461,8 @@ local function get(mapping, paramName, key)
 		return xdslband(band, "Initial", bandtype)
 	elseif paramName:match("BandNumber") then
 		local bandtype = paramName:sub(1, 2)
-		return not cache["dslmode"]:match("ADSL") and not cache["dslmode"]:match("G%.DMT") and
-			parase_pbParams(bandtype, "BandNumber") or
-			"1"
+		local bands = cache["pbBand" .. bandtype]
+		return bands and tostring(#bands) or "1"
 	elseif paramName:match("ScannedBand") then
 		local band = tonumber(paramName:sub(3, 3))
 		local bandtype = paramName:sub(1, 2)
@@ -534,7 +478,7 @@ local function get(mapping, paramName, key)
 	elseif paramName == "DslamSerial" then
 		return xdslctlDslamInfo("serial")
 	elseif paramName == "DslMode" then
-		return xdslmode("mode")
+        return cache.dslmode
 	elseif paramName == "DslProfile" then
 		return xdslmode("profile")
 	end

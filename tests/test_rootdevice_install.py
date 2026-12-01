@@ -14,6 +14,28 @@ ROOT = Path(__file__).resolve().parents[1] / 'decompressed/gui_file'
 
 
 class RootdeviceInstall(unittest.TestCase):
+    def test_tg788_led_package_applies_to_tg788vn_models(self):
+        installer = (ROOT / 'etc/modgui_scripts/02_specific.sh').read_text()
+        start = installer.index('fi\n', installer.index('disable_unsupported_wifi_power_bypass\n')) + len('fi\n')
+        dispatch = installer[start:installer.index('[ -z "${device_type##*TG789*}" ] && ledfw_extract', start)]
+        harness = r'''
+ledfw_extract() { printf 'extract %s\n' "$1"; }
+ledfw_rework_TG788() { echo remap; }
+device_type=$1
+'''
+        for model, expected in [
+            ('Technicolor TG788vn', ['extract TG788', 'remap']),
+            ('MediaAccess TG788vn v2', ['extract TG788', 'remap']),
+            ('MediaAccess TG788v v3', []),
+        ]:
+            with self.subTest(model=model):
+                result = subprocess.run(
+                    ['sh', '-c', harness + dispatch + ':\n', 'test', model],
+                    capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), expected)
+
     def test_tim_unlock_flag_compatibility(self):
         source = (ROOT / 'usr/share/transformer/scripts/ispConfigHelper.sh').read_text()
         function = source[source.index('cwmp_specific_TIM() {'):
