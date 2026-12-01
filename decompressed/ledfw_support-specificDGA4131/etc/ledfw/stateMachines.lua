@@ -2,26 +2,6 @@
 local timerLed, staticLed, runFunc, patternLed = timerLed, staticLed, runFunc, patternLed
 
 patterns = {
-    ambient_status = {
-        state = "ambient_active", -- default state, indicates this pattern is inactive state, in which led stateMachine doesn't depend on it. 
-        transitions = {
-            ambient_active = { -- ambient means it can be lighting on or off, active to accept control
-                ambient_switch_off = "ambient_inactive",
-            },
-            ambient_inactive = {  -- ambient leds are switched off by user or timer scheduler 
-                ambient_switch_on = "ambient_active",
-            },
-        },
-        actions = {
-            ambient_inactive = {
-                staticLed("ambient1:white", false),
-                staticLed("ambient2:white", false),
-                staticLed("ambient3:white", false),
-                staticLed("ambient4:white", false),
-                staticLed("ambient5:white", false),
-            },
-        },
-    },
     reset_status = {
         state = "reset_noaction",
         transitions = {
@@ -71,19 +51,30 @@ patterns = {
     }
 }
 
+-- Use an ambient state so temporary framework patterns cannot clear the user's switch.
+local disableAmbient = {"ambient_disabled", "ambient_off"}
+
 stateMachines = {
     ambient = {
         initial = "ambient_loop",
         transitions = {
             ambient_loop = {
+                ambient_switch_off = disableAmbient,
                 service_led_on = "ambient_off",
                 service_led_off = "ambient_on",
             },
             ambient_off = {
+                ambient_switch_off = disableAmbient,
                 service_led_off = "ambient_on",
             },
             ambient_on = {
+                ambient_switch_off = disableAmbient,
                 service_led_on = "ambient_off",
+            },
+            ambient_disabled = {
+                ambient_switch_on_initial = "ambient_loop",
+                ambient_switch_on_off = "ambient_off",
+                ambient_switch_on_on = "ambient_on",
             },
         },
         actions = {
@@ -110,8 +101,7 @@ stateMachines = {
             },
         },
         patterns_depend_on = {  -- if ambient inactive, doesn't light.
-            ambient_loop = {"ambient_status","fw_upgrade"},
-            ambient_on = {"ambient_status","fw_upgrade"},
+            ambient_on = {"fw_upgrade"},
         },
     },
 

@@ -42,22 +42,20 @@ package.preload["tch.netlink"] = function() return {listen = function() return t
 local function action(_, value) return {value = value} end
 staticLed, timerLed, runFunc, patternLed = action, action, action, action
 assert(loadfile(arg[1] .. "/etc/ledfw/stateMachines.lua"))()
-local override = patterns.ambient_status
 local machine = stateMachines.ambient
-local pattern, state = override.state, machine.initial
+local state, currentAction = machine.initial, machine.initial
 local function lit()
-  for _, dependency in ipairs(machine.patterns_depend_on[state] or {}) do
-    if dependency == "ambient_status" and pattern == "ambient_inactive" then
-      return override.actions[pattern][1].value
-    end
-  end
-  return machine.actions[state][1].value
+  return machine.actions[currentAction][1].value
 end
 
 local driver = assert(loadfile(arg[1] .. "/usr/lib/lua/ledframework/ubus.lua"))()
 driver.start(function(event)
-  pattern = override.transitions[pattern][event] or pattern
-  state = machine.transitions[state][event] or state
+  local transition = machine.transitions[state][event]
+  if type(transition) == "table" then
+    state, currentAction = transition[1], transition[2]
+  elseif transition then
+    state, currentAction = transition, transition
+  end
 end)
 
 assert(lit() == false, "Saved off must override the startup animation")
@@ -67,7 +65,7 @@ events.xdsl({statuscode = 6})
 events["network.interface"]({action = "ifup", interface = "wan"})
 assert(timer)
 timer()
-assert(state == "ambient_on" and lit() == false and exportedColor == "off")
+assert(state == "ambient_disabled" and lit() == false and exportedColor == "off")
 
 configState = "1"
 events["ambient.status"]({state = "active"})

@@ -140,7 +140,7 @@ local function set_ambient_pattern(cb, active)
     local pattern = active and "active" or "inactive"
     if led.ambient.pattern ~= pattern then
         led.ambient.pattern = pattern
-        cb(active and "ambient_switch_on" or "ambient_switch_off")
+        cb(active and ("ambient_switch_on_" .. led.ambient.status) or "ambient_switch_off")
     end
 end
 
