@@ -60,6 +60,7 @@ exit 0''')
         env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'], FIX=str(self.fix),
                    TCLOG=str(self.tclog), FCLOG=str(self.fclog), BWLIMIT_STATE=str(self.tmp),
                    BWLIMIT_STATUS=str(self.tmp / 'status'),
+                   BWLIMIT_SYSNET=str(self.tmp / 'sysnet'),
                    TC_BIN=str(self.bin / 'tc') if tc else str(self.bin / 'missing-tc'))
         result = subprocess.run(['sh', str(ENGINE), command], env=env, text=True, capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -105,7 +106,19 @@ exit 0''')
                       'police rate 5000kbit burst 62500 drop flowid :1', cmds)
         # the second device has no upload limit: no police filter for it
         self.assertFalse([c for c in cmds if 'police' in c and '0x0011' in c])
-        self.assertTrue((self.tmp / 'bwlimit.ingress').exists())
+        self.assertTrue((self.tmp / 'bwlimit.ingress.br-lan').exists())
+
+    def test_bridge_ports_are_shaped_when_present(self):
+        for port in ('eth0', 'wl0'):
+            (self.tmp / 'sysnet' / 'br-lan' / 'brif' / port).mkdir(parents=True)
+        self.config(devices=[('a', {'mac': 'aa:aa:aa:aa:aa:01', 'down': '10', 'up': '5'})])
+        self.run_engine()
+        cmds = self.tc()
+        for port in ('eth0', 'wl0'):
+            self.assertIn('qdisc replace dev %s root handle 7000: htb default ffff' % port, cmds)
+            self.assertIn('qdisc add dev %s handle ffff: ingress' % port, cmds)
+            self.assertTrue((self.tmp / ('bwlimit.ingress.%s' % port)).exists())
+        self.assertFalse([c for c in cmds if 'dev br-lan' in c and ('replace' in c or 'add' in c)])
 
     def test_only_the_directions_that_are_limited_are_set_up(self):
         self.config(devices=[('a', {'mac': 'aa:aa:aa:aa:aa:01', 'down': '10', 'up': ''})])
@@ -206,7 +219,7 @@ exit 0''')
         self.config(devices=[('a', {'mac': 'aa:aa:aa:aa:aa:01', 'up': '5'})])
         self.run_engine()
         self.assertNotIn('qdisc add dev br-lan handle ffff: ingress', self.tc())
-        self.assertFalse((self.tmp / 'bwlimit.ingress').exists())
+        self.assertFalse((self.tmp / 'bwlimit.ingress.br-lan').exists())
         self.tclog.write_text('')
         self.config(enabled='0')
         self.run_engine()
@@ -240,7 +253,7 @@ exit 0''')
         self.run_engine()
         self.assertEqual(self.status()['state'], 'error')
         self.assertIn('upload limiter', self.status()['message'])
-        self.assertIn('qdisc del dev br-lan ingress', self.tc()) if (self.tmp / 'bwlimit.ingress').exists() else None
+        self.assertIn('qdisc del dev br-lan ingress', self.tc()) if (self.tmp / 'bwlimit.ingress.br-lan').exists() else None
 
     def test_missing_tc_or_interface_is_reported(self):
         self.config(devices=self.two_devices())
