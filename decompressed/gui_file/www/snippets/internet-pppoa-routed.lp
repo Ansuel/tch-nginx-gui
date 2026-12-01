@@ -213,11 +213,10 @@ end
 local function IPv6andUsername(value, object, key)
   local valid, msg = vB(value)
   if valid and getValue("uci.network.interface.@wan.ipv6") ~= value then
-    local realm = getValue(value == "1" and "uci.env.var.ppp_realm_ipv6" or "uci.env.var.ppp_realm_ipv4")
+    local username = internethelper.getPppUsernameForIPv6(value == "1", object and object.uci_wan_username)
     proxy.set("uci.network.interface.@wan6.auto", value)
-    -- Firmware without an ISP realm must keep the configured PPP username.
-    if realm ~= "" then
-      proxy.set("uci.network.interface.@wan.username", realm)
+    if username then
+      proxy.set("uci.network.interface.@wan.username", username)
     end
     proxy.set("uci.network.device.@waneth4.ipv6", value)
     proxy.set("uci.network.device.@wanptm0.ipv6", value)

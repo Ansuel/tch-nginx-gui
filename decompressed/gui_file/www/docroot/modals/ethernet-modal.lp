@@ -232,8 +232,10 @@ end
 local IP6assign = "uci.network.interface.@" .. curintf .. ".ip6assign"
 
 local function setupIpv6TIM(active)
-	local envIPv6 = proxy.get("uci.modgui.var.ppp_realm_ipv6")[1].value or nil
-    local envIPv4 = proxy.get("uci.modgui.var.ppp_realm_ipv4")[1].value or nil
+	local username = require("internethelper").getPppUsernameForIPv6(active)
+	if active and not username then
+		return
+	end
 	local pppuser = "uci.network.interface.@wan.username"
 	local wan_voip_path = "uci.network.interface.@wan_voip."
 	local wan_path = "uci.network.interface.@wan."
@@ -252,7 +254,7 @@ local function setupIpv6TIM(active)
 		end
 		local index = proxy.add("uci.firewall.zone.@wan.network.")
 		proxy.set("uci.firewall.zone.@wan.network.".."@".."index.value","wan_voip")
-		proxy.set(pppuser, envIPv6)
+		proxy.set(pppuser, username)
 	else
 		for i,v in ipairs(proxy.getPN("uci.firewall.zone.@wan.network.", true)) do
 			local value = proxy.get(v.path.."value")
@@ -263,7 +265,9 @@ local function setupIpv6TIM(active)
 		for i,v in ipairs(proxy.getPN("uci.mmpbxrvsipnet.network.", true)) do
 			proxy.set(v.path.."interface", "wan")
 		end
-		proxy.set(pppuser, envIPv4)
+		if username then
+			proxy.set(pppuser, username)
+		end
 		proxy.del(wan_voip_path)
 	end
 end
@@ -1237,6 +1241,63 @@ if curintf == "lan" then
         })
 end
 
+local function validateDnsForward(value, object, key)
+    local domain, address = (untaint(value) or ""):match("^%s*([%w%.%-]+)%s+(%S+)%s*$")
+    if not domain or #domain > 253 then
+        return nil, T"Enter a domain and a DNS server IP address separated by a space."
+    end
+    local valid, msg = post_helper.validateStringIsDomainName(domain)
+    if not valid then
+        return nil, msg
+    end
+    valid, msg = post_helper.validateStringIsIP(address)
+    if not valid then
+        return nil, msg
+    end
+    object[key] = "/" .. domain:lower() .. "/" .. address
+    return true
+end
+
+local function dnsForwardFilter(record)
+    -- Other dnsmasq server entries can have unrelated or advanced syntax.
+    local domain, address = (untaint(record.value) or ""):match("^/([%w%.%-]+)/([^/]+)$")
+    if domain and post_helper.validateStringIsIP(address) then
+        record.value = domain .. " " .. address
+        return true
+    end
+    return false
+end
+
+local dns_forward_tables = {}
+local function addDnsForwardTable(id, path, title)
+    local columns = {{
+        header = T"Domain and DNS server IP address",
+        name = "dns_forward_value",
+        param = "value",
+        type = "text",
+        attr = {input = {class = "span5", maxlength = "299", placeholder = "example.org 192.0.2.53"}},
+    }}
+    local options = {
+        tableid = id,
+        basepath = path .. "server.@.",
+        createMsg = T"Add DNS forwarding rule",
+        sorted = "value",
+    }
+    local data, errors = post_helper.handleTableQuery(columns, options, dnsForwardFilter, nil, {
+        dns_forward_value = validateDnsForward,
+    })
+    dns_forward_tables[#dns_forward_tables + 1] = {
+        title = title, columns = columns, options = options, data = data, errors = errors,
+    }
+end
+
+if curintf == "lan" and #dnsmasq_sections > 0 then
+    addDnsForwardTable("lan-dns-forwarding", dnsmasq_path, T"DNS forwarding by domain")
+    if has_default_dnsmasq and dnsmasq_path ~= default_dnsmasq then
+        addDnsForwardTable("router-dns-forwarding", default_dnsmasq, T"DNS forwarding for router services")
+    end
+end
+
 local inUseFlag = false
 if lease_in_subnet and ngx.var.request_method == "POST" then
   local post_data = ngx.req.get_post_args()
@@ -1440,6 +1501,11 @@ ngx.print('\
 if dns_record_data then
     ngx.print("<fieldset><legend>", T"Local DNS records", "</legend>",
         ui_helper.createTable(dns_record_columns, dns_record_data, dns_record_options, nil, dns_record_helpmsg),
+        "</fieldset>")
+end
+for _, rules in ipairs(dns_forward_tables) do
+    ngx.print("<fieldset><legend>", rules.title, "</legend>",
+        ui_helper.createTable(rules.columns, rules.data, rules.options, nil, rules.errors),
         "</fieldset>")
 end
 -- Do not display the navlist on the list if only 1 lan interface

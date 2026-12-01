@@ -20,6 +20,25 @@ function M.getValue(path)
 	return result and result[1] and result[1].value or ""
 end
 
+-- Only switch credentials that are already using the outgoing automatic realm.
+function M.getPppUsernameForIPv6(enabled, submittedUsername)
+	local function realm(family)
+		local parameter = "var.ppp_realm_ipv" .. family
+		local configured = M.getValue("uci.modgui." .. parameter)
+		return configured ~= "" and configured or M.getValue("uci.env." .. parameter)
+	end
+	local ipv4, ipv6 = realm("4"), realm("6")
+	local current = M.getValue("uci.network.interface.@wan.username")
+	local previous, target = ipv4, ipv6
+	if not enabled then
+		previous, target = ipv6, ipv4
+	end
+	if target ~= "" and previous ~= "" and current == previous
+		and (submittedUsername == nil or submittedUsername == current) then
+		return target
+	end
+end
+
 local ipv6WanInterfaces = {"wan6", "wan_6", "6rd"}
 
 function M.addWanPeerDnsSettings(mapParams, mapValid)

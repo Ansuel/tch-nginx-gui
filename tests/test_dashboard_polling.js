@@ -132,4 +132,16 @@ delete elements.customXHR;
 tick('CustomXHRInterval');
 assert(removedCustomRequest.aborted, 'removal must abort custom requests');
 
-console.log('Dashboard polling: visibility, timeout/retry, duplicates, replacement, custom callbacks and auth/errors passed');
+elements.resources = {};
+initialize('resources', 'ResourcesInterval');
+const summaryRequest = requests[requests.length - 1];
+let chartPolls = 0;
+context.createAjaxUpdateCard('resources', null, 'ResourcesChartsInterval', 1000, () => {
+  chartPolls++;
+}, false, true);
+assert.strictEqual(chartPolls, 1);
+assert.strictEqual(elements.resources.bindings, undefined, 'chart polling must leave the bindings to the summary');
+summaryRequest.resolve({value: '42 MiB'});
+assert.strictEqual(elements.resources.bindings.value(), '42 MiB');
+
+console.log('Dashboard polling: visibility, timeout/retry, duplicates, replacement, custom callbacks, auth/errors and shared card passed');

@@ -3565,6 +3565,24 @@ sys_class_xdsl_.get = {
   end,
 }
 
+local elapsedIntervals = {
+  TotalElapsed = "total",
+  CurrentQuarterElapsed = "currentquarter",
+  PreviousQuarterElapsed = "previousquarter",
+  CurrentDayElapsed = "currentday",
+  PreviousDayElapsed = "previousday",
+  SinceSyncElapsed = "sincesync",
+}
+for parameter, interval in pairs(elapsedIntervals) do
+  sys_class_xdsl_.objectType.parameters[parameter] = {
+    access = "readOnly",
+    type = "unsignedInt",
+  }
+  sys_class_xdsl_.get[parameter] = function(_, _, key)
+    return xdslctl.stats(interval, "time", "", key)
+  end
+end
+
 sys_class_xdsl_.getall = function(mapping, key)
   local stats
   local values = {}
@@ -3621,6 +3639,11 @@ sys_class_xdsl_.getall = function(mapping, key)
   values["BitLoading"] = xdslctl.getBitLoading(key)
   stats = xdslctl.allstats(key)
 
+  for parameter, interval in pairs(elapsedIntervals) do
+    if stats[interval] then
+      values[parameter] = stats[interval].time
+    end
+  end
   if(stats["sincesync"] ~= nil) then
     values["TotalStart"] = tostring(cache["TotalStart"] and (stats["total"]["time"] - cache["TotalStart"]) or stats["total"]["time"])
     values["ShowtimeStart"] = stats["sincesync"]["time"]
@@ -3647,7 +3670,6 @@ sys_class_xdsl_.getall = function(mapping, key)
     values["LinkRetrainTotal"] = stats["total"]["retr"]
     values["UpstreamFECCurrentQuarter"] = stats["currentquarter"]["fec"]["us"]
     values["DownstreamFECCurrentQuarter"] = stats["currentquarter"]["fec"]["ds"]
-    values["DownstreamFECCurrentQuarter"] = stats["currentquarter"]["crc"]["us"]
     values["UpstreamCRCCurrentQuarter"] = stats["currentquarter"]["crc"]["us"]
     values["DownstreamCRCCurrentQuarter"] = stats["currentquarter"]["crc"]["ds"]
     values["UpstreamHECCurrentQuarter"] = stats["currentquarter"]["hec"]["us"]

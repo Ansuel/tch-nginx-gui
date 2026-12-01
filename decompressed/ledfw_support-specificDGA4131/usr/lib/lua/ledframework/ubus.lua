@@ -39,7 +39,7 @@ local wan_status = "initial"
 --    color: refers to definition in statemachine.
 --    utimer: uloop timer instance.
 -- ambient
---    pattern: 'active' (inuse), 'inactive' (not inuse), 'to-inactive' (will be inactive); status: initial (white-loop), on (white-solid), off. 
+--    pattern: 'active' or 'inactive'; status: initial (white-loop), on (white-solid), off.
 local led = {
     broadband = {status = "initial", mode = "initial", color = "none", utimer = nil},
     wireless = {status = "initial", mode = "initial", color = "none", utimer = nil},
@@ -103,12 +103,6 @@ local function update_led_status(cb, ledname, status, mode, color)
     -- In fastweb definition, there is no chance to directly set led 'off', but only timeout 'off'.
     -- So, only process '~off' status here, while 'off' is processed in timer callback.
     if status ~= "off" then
-        -- If ambient is set to be 'inactive' by user, trigger it at the first event of service-led.
-        if led.ambient.pattern == "to-inactive" then
-            cb('ambient_inactive')
-            led.ambient.pattern = "inactive"
-        end
-
         -- If any service-led is not 'off', then ambient-led should be 'off'.
         -- Always update ambient status inspite of it's active or not, so that its status can be represent as soon as it gets active.
         cb('service_led_on')
@@ -133,6 +127,21 @@ local function update_led_status(cb, ledname, status, mode, color)
     led[ledname].mode = mode
 
     export_led_color(ledname, color)
+end
+
+local function ambient_enabled()
+    cursor:load(config)
+    local enabled = cursor:get(config, "ambient", "active") ~= "0"
+    cursor:unload(config)
+    return enabled
+end
+
+local function set_ambient_pattern(cb, active)
+    local pattern = active and "active" or "inactive"
+    if led.ambient.pattern ~= pattern then
+        led.ambient.pattern = pattern
+        cb(active and ("ambient_switch_on_" .. led.ambient.status) or "ambient_switch_off")
+    end
 end
 
 function M.start(cb)
@@ -263,26 +272,11 @@ function M.start(cb)
     end
 
     events['ambient.status'] = function(msg)
-        if msg ~= nil and msg.state ~= nil then
+        if msg then
             if msg.state == "inactive" then
-                if led.ambient.pattern == "active" then
-                    if led.ambient.status == "initial" then
-                        -- If ambient is in initial status when system starting, mark inactive status only currently.
-                        -- And, it will be turned inactive untill service-led event pops which stops ambient's initial (white-loop) status.
-                        led.ambient.pattern = "to-inactive"
-                    else
-                        -- Turns ambient inactive immediatelly.
-                        -- Ambient inactive just means it's not in use to represent its staus.
-                        -- Ambient status and color should be updated according to service-led status,
-                        -- so that its status can be represent correctly as soon as it get active again.
-                        cb('ambient_inactive')
-                        led.ambient.pattern = "inactive"
-                    end
-                end
+                set_ambient_pattern(cb, false)
             elseif msg.state == "active" then
-                -- Always turns ambient.pattern immediatelly.
-                cb('ambient_active')
-                led.ambient.pattern = "active"
+                set_ambient_pattern(cb, ambient_enabled())
             end
         end
     end
@@ -426,6 +420,9 @@ function M.start(cb)
     end
 
     conn:listen(events)
+    if not ambient_enabled() then
+        set_ambient_pattern(cb, false)
+    end
 
     --register for netlink events
     local nl,err = netlink.listen(function(dev, status)

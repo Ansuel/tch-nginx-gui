@@ -3766,6 +3766,7 @@ button.btn.btn-mini, input[type="submit"].btn.btn-mini {
 }
 #leftinfocard,#rightinfocard {
     flex: calc( 50% - 20px );
+    min-width: 0;
     padding: 0 10px 0 10px;
 }
 .infocard {
