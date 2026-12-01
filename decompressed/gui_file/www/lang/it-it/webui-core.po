@@ -4877,17 +4877,35 @@ msgstr "Topologia"
 msgid "Setup and role"
 msgstr "Configurazione e ruolo"
 
+msgid "Bandwidth Limiter"
+msgstr "Limitatore di banda"
+
 msgid "Turn Fast Cache off while limits are active"
 msgstr "Disattiva Fast Cache mentre i limiti sono attivi"
 
 msgid "Fast Cache speeds up routing but lets traffic skip the limiter: leave this on for the limits to work. It is turned back on when no limit is active."
 msgstr "La funzione Fast Cache accelera l'instradamento ma consente al traffico di aggirare il limitatore: lasciala attiva affinché i limiti funzionino. Viene riattivata automaticamente quando non è impostato alcun limite."
 
-msgid "limiter disabled"
-msgstr "limitatore disattivato"
-
-msgid "limiter enabled"
-msgstr "limitatore abilitato"
-
 msgid "Speeds are in Mbit/s (for example 20 or 0.5). Leave a field empty for no limit. Download is internet to the device, upload is device to internet."
 msgstr "Le velocità sono espresse in Mbit/s (ad esempio 20 oppure 0,5). Lasciare vuoto un campo per non impostare alcun limite. Il download si riferisce al trasferimento da Internet verso il dispositivo, l'upload dal dispositivo verso Internet."
+
+msgid "Limits active"
+msgstr "Limiti attivi"
+
+msgid "Limiter disabled"
+msgstr "Limitatore disabilitato"
+
+msgid "device with a limit"
+msgstr "dispositivi limitati"
+
+msgid "No limits set"
+msgstr "Nessun limite impostato"
+
+msgid "Applying changes..."
+msgid "Applicazione delle modifiche..."
+
+msgid "device with a limit"
+msgstr "dispositivo con limite"
+
+msgid "devices with a limit"
+msgstr "dispositivi con limite"

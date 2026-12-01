@@ -38,18 +38,33 @@ local function readStatus()
   return status
 end
 
+-- Current device names by MAC, so that a rename shows up without saving the limits again
+local function hostNames()
+  local names = {}
+  for _, host in ipairs(content_helper.getMatchedContent("rpc.hosts.host.") or {}) do
+    local name = plain(host.FriendlyName)
+    if name == "" then name = plain(host.HostName) end
+    if name ~= "" then names[plain(host.MACAddress):lower()] = name end
+  end
+  return names
+end
+
 -- Device names and limits are only read for sessions that can open the modal
 local modal_path, content, devices
+local pending = false
 if ngx.ctx.session:hasAccess(MODAL) then
   modal_path = MODAL
   content = { enabled = "uci.bwlimit.config.enabled" }
   content_helper.getExactContent(content)
   devices = {}
+  local names
   for _, entry in ipairs(content_helper.getMatchedContent("uci.bwlimit.device.@.") or {}) do
     local down, up = limit(entry.down), limit(entry.up)
     if plain(entry.enabled) ~= "0" and plain(entry.mac) ~= "" and (down or up) then
-      local name = plain(entry.name)
-      devices[#devices + 1] = { name = name ~= "" and name or plain(entry.mac), down = down, up = up }
+      names = names or hostNames()
+      local mac = plain(entry.mac)
+      local name = names[mac:lower()] or plain(entry.name)
+      devices[#devices + 1] = { name = name ~= "" and name or mac, down = down, up = up }
     end
   end
   table.sort(devices, function(a, b) return a.name:lower() < b.name:lower() end)
@@ -58,11 +73,10 @@ end
 ngx.print('<div class="span3" id="bwlimit-card"><div class="smallcard">')
 ngx.print(ui_helper.createCardHeader(T"Bandwidth Limiter", modal_path,
   modal_path and "enabled" or nil, content and content.enabled))
-ngx.print('<div class="content card_bg" data-bg-text="&#xf3fd;"><div class="divtable">')
-
+local status, light, text
 if modal_path then
-  local status = readStatus()
-  local light, text = "2", T"Applying changes..."
+  status = readStatus()
+  light, text = "2", T"Applying changes..."
   if plain(content.enabled) ~= "1" then
     light, text = "0", T"Limiter disabled"
   elseif status.state == "error" then
@@ -71,15 +85,23 @@ if modal_path then
     text = T"No limits set"
   elseif status.state == "active" then
     light, text = "1", T"Limits active"
+  else
+    pending = true
   end
+end
+
+ngx.print('<div class="content card_bg" data-bg-text="&#xf3fd;" data-pending="', pending and "1" or "0",
+  '"><div class="divtable">')
+
+if modal_path then
   ngx.print(ui_helper.createSimpleLight(light, text))
 
   if plain(content.enabled) == "1" and status.state == "error" and status.message then
     ngx.print('<p class="subinfos">', escape(status.message), '</p>')
   end
   if #devices > 0 then
-    ngx.print('<p class="subinfos">', format(N("<strong>%d</strong> device with a limit",
-      "<strong>%d</strong> devices with a limit", #devices), #devices), '</p>')
+    ngx.print('<p class="subinfos">', format(N("<strong>%d</strong> " .. T"device with a limit",
+      "<strong>%d</strong> " .. T"devices with a limit", #devices), #devices), '</p>')
     for index = 1, math.min(#devices, MAX_ROWS) do
       local device = devices[index]
       ngx.print('<p class="subinfos">', escape(device.name), ': <strong>&darr; ', device.down or "&ndash;",
@@ -92,3 +114,32 @@ if modal_path then
 end
 
 ngx.print('</div></div></div></div>')
+
+if modal_path then
+ngx.print([===[
+<script>
+$(function () {
+    var element = document.getElementById("bwlimit-card");
+    if (!element) return;
+    var last = Date.now();
+    function refresh() {
+        // every 3 seconds while the limits are being applied, otherwise about every 9
+        var pending = $(element).find(".content").attr("data-pending") === "1";
+        if (!pending && Date.now() - last < 8500) return;
+        last = Date.now();
+        var send = window.modguiDashboardRead || $.ajax;
+        return send({url: "/ajax/get_card.lua?modal=/modals/bwlimit-modal.lp",
+            type: "GET", dataType: "html", timeout: 8000, cache: false
+        }).done(function (html) {
+            if (document.getElementById("bwlimit-card") !== element) return;
+            // Keep the registered card element; discard scripts in the rendered response.
+            var content = $("<div>").append($.parseHTML(html, document, false))
+                .find("#bwlimit-card > .smallcard > .content");
+            if (content.length === 1) $(element).find(".content").replaceWith(content);
+        });
+    }
+    new modgui.createAjaxUpdateCard("bwlimit-card", null, "BwlimitCardInterval", 3000, refresh, true);
+});
+</script>
+]===])
+end
