@@ -171,6 +171,20 @@ local function saveDevices(args, rows)
     return changed, errors
 end
 
+-- The engine writes its messages in English: show the known ones translated
+local function statusMessage(message)
+    local fixed = {
+        ["limiter disabled"] = T"limiter disabled",
+        ["no device has a limit"] = T"no device has a limit",
+        ["stopped"] = T"stopped",
+    }
+    message = plain(message)
+    if fixed[message] then return fixed[message] end
+    local dev = match(message, "^limits applied on (.+)$")
+    if dev then return format(T"limits applied on %s", dev) end
+    return message
+end
+
 -- END bwlimit logic
 
 local function readStatus()
@@ -236,11 +250,21 @@ local order
 rows, order = buildRows()
 local status = readStatus()
 
-local statusText = status.message
+local statusText = statusMessage(status.message)
 if status.state == "active" then
-    statusText = format("%s (%s %s)", status.message, status.rules, T"device(s) limited")
+    statusText = format("%s (%s %s)", statusText, status.rules, T"device(s) limited")
 end
 if statusText == "" then statusText = T"not applied yet" end
+
+-- Light like on the home card: grey off, green active, red error, orange being applied
+local statusLight = "2"
+if plain(data["enabled"]) ~= "1" then
+    statusLight = "0"
+elseif status.state == "error" then
+    statusLight = "4"
+elseif status.state == "active" then
+    statusLight = "1"
+end
 
 ngx.print('\n\n')
 ngx.print(ui_helper.createHeader(T"Bandwidth Limiter", false, false))
@@ -253,10 +277,12 @@ ngx.print(ui_helper.createMessages(message_helper.popMessages()))
 ngx.print('\n      <fieldset>\n        ')
 ngx.print(ui_helper.createSwitch(T"Enabled", "enabled", data["enabled"], nil, helpmsg["enabled"]),
           ui_helper.createSwitch(T"Turn Fast Cache off while limits are active", "disable_fastcache", data["disable_fastcache"], nil, helpmsg["disable_fastcache"]),
-          ui_helper.createLabel(T"", T"Fast Cache speeds up routing but lets traffic skip the limiter: leave this on for the limits to work. It is turned back on when no limit is active.", { span = { class = "span6" } }),
-          ui_helper.createLabel(T"Status", statusText, { span = { class = "span6" } }),
-          ui_helper.createLabel(T"", T"Speeds are in Mbit/s (for example 20 or 0.5). Leave a field empty for no limit. Download is internet to the device, upload is device to internet.", { span = { class = "span6" } }))
-ngx.print('\n      </fieldset>\n')
+          '<div class="control-group"><label class="control-label">', esc(T"Status"), '</label>',
+          '<div class="controls" id="bwlimit-status">', ui_helper.createSimpleLight(statusLight, esc(statusText)), '</div></div>')
+ngx.print('<div class="bwlimit-notes" style="margin: 5px 0 20px 0; padding: 0 20px 0 12px; max-width: 900px; box-sizing: border-box;">',
+          '<p style="margin: 0 0 8px 0;">', esc(T"Fast Cache speeds up routing but lets traffic skip the limiter: leave this on for the limits to work. It is turned back on when no limit is active."), '</p>',
+          '<p style="margin: 0;">', esc(T"Speeds are in Mbit/s (for example 20 or 0.5). Leave a field empty for no limit. Download is internet to the device, upload is device to internet."), '</p>',
+          '</div>\n')
 
 ngx.print('      <table class="table table-striped" id="bwlimit-table">\n        <thead><tr>')
 ngx.print('<th>', esc(T"Device"), '</th><th>', esc(T"IP address"), '</th><th>', esc(T"MAC address"),
@@ -274,13 +300,29 @@ for _, id in ipairs(order) do
               '<td><input type="text" class="span1" maxlength="8" name="up_', id, '" value="', esc(row.up), '"></td></tr>\n')
 end
 ngx.print('        </tbody>\n      </table>\n  </form>\n</div>\n')
--- The GUI does not show the Save button for inputs inside a table: do it here
 ngx.print([===[
 <script>
 $("#bwlimit-table input").on("input", function () {
     $("#modal-no-change").hide();
     $("#modal-changes").removeClass("hide").show();
 });
+// The engine applies the changes after the page is built: ask again for a few seconds
+// and update the status text, so there is no need to close and reopen the modal
+(function () {
+    var tries = 0;
+    function poll() {
+        var node = $("#bwlimit-status");
+        if (!node.length || ++tries > 10) return;
+        $.ajax({url: "/modals/bwlimit-modal.lp", type: "GET", dataType: "html", cache: false})
+            .done(function (html) {
+                var fresh = $("<div>").append($.parseHTML(html, document, false)).find("#bwlimit-status");
+                var current = $("#bwlimit-status");
+                if (current.length && fresh.length) current.html(fresh.html());
+            })
+            .always(function () { window.setTimeout(poll, 1000); });
+    }
+    window.setTimeout(poll, 1000);
+}());
 </script>
 ]===])
 ngx.print(ui_helper.createFooter())

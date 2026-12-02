@@ -4887,16 +4887,13 @@ msgid "Fast Cache speeds up routing but lets traffic skip the limiter: leave thi
 msgstr "La funzione Fast Cache accelera l'instradamento ma consente al traffico di aggirare il limitatore: lasciala attiva affinché i limiti funzionino. Viene riattivata automaticamente quando non è impostato alcun limite."
 
 msgid "Speeds are in Mbit/s (for example 20 or 0.5). Leave a field empty for no limit. Download is internet to the device, upload is device to internet."
-msgstr "Le velocità sono espresse in Mbit/s (ad esempio 20 oppure 0,5). Lasciare vuoto un campo per non impostare alcun limite. Il download si riferisce al trasferimento da Internet verso il dispositivo, l'upload dal dispositivo verso Internet."
+msgstr "Le velocità sono espresse in Mbit/s (ad esempio 20 oppure 0.5). Lasciare vuoto un campo per non impostare alcun limite. Il download si riferisce al trasferimento da Internet verso il dispositivo, l'upload dal dispositivo verso Internet."
 
 msgid "Limits active"
 msgstr "Limiti attivi"
 
 msgid "Limiter disabled"
 msgstr "Limitatore disabilitato"
-
-msgid "device with a limit"
-msgstr "dispositivi limitati"
 
 msgid "No limits set"
 msgstr "Nessun limite impostato"
@@ -4909,3 +4906,27 @@ msgstr "dispositivo con limite"
 
 msgid "devices with a limit"
 msgstr "dispositivi con limite"
+
+msgid "device(s) limited"
+msgstr "dispositivo/i limitato/i"
+
+msgid "and %d more"
+msgstr "e altri %d"
+
+msgid "Limiter error"
+msgstr "Errore del limitatore"
+
+msgid "limiter disabled"
+msgstr "limitatore disabilitato"
+
+msgid "no device has a limit"
+msgstr "nessun dispositivo ha un limite"
+
+msgid "stopped"
+msgstr "fermato"
+
+msgid "limits applied on %s"
+msgstr "limiti applicati su %s"
+
+msgid "enter a number of Mbit/s between 0.01 and 10000, or leave it empty for no limit"
+msgstr "inserisci un valore in Mbit/s compreso tra 0.01 e 10000, oppure lascia il campo vuoto per non impostare alcun limite"

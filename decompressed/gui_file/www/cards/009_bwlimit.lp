@@ -138,7 +138,7 @@ $(function () {
             if (content.length === 1) $(element).find(".content").replaceWith(content);
         });
     }
-    new modgui.createAjaxUpdateCard("bwlimit-card", null, "BwlimitCardInterval", 3000, refresh, true);
+    new modgui.createAjaxUpdateCard("bwlimit-card", null, "BwlimitCardInterval", 1000, refresh, true);
 });
 </script>
 ]===])
