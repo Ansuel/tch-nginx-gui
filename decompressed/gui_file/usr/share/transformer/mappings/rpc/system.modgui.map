@@ -197,11 +197,14 @@ local SYSTEM_MODGUI_UTILITY_ = {
     end,
     rip_status = function()
       local module = rip_index.supported(gui_info_cache.CPUtype, gui_info_cache.KernelVersion)
+      local module_url = module and module.url
       return table.concat({
         "arch=" .. tostring(gui_info_cache.CPUtype or "unknown"),
         "release=" .. tostring(gui_info_cache.KernelVersion or "unknown"),
         "eck=" .. (rip_index.secrets() and "1" or "0"),
         "module=" .. (module and (module.url or module.local_path):match("[^/]+$") or ""),
+        "module_url=" .. (module_url or ""),
+        "module_cache=" .. (module_url and rip_index.module_cache_path(gui_info_cache.KernelVersion) or ""),
         "state=" .. rip_index.status()
       }, ";")
     end,

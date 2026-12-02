@@ -153,30 +153,53 @@ local function hex_value(hex)
 end
 
 local failed = T"The key extraction failed."
+local clear_failed = T"Could not remove the cached keys."
 local extracting = T"Loading the temporary module and extracting keys…"
+local no_status = T"The modem did not confirm the extraction result within 5 minutes. Check the connection to the modem and reopen this window."
+local no_response = T"The modem did not confirm the request. Check the connection to the modem and reopen this window."
 local status_state = platform.state or ""
+local status_error = status_state:match("^error:(.*)$")
+local has_download = platform.module_url and platform.module_url ~= ""
+  and platform.module_cache and platform.module_cache ~= ""
 local status_text = ""
 if status_state:match("^requested") then
   status_text = extracting
-elseif status_state:match("^error:") then
-  status_text = failed .. " " .. status_state:sub(7) -- strip "error:"
+elseif status_error then
+  status_text = status_error == "request timed out" and no_status or failed .. " " .. status_error
 end
 
 local requesting = platform.eck ~= "1" and platform.module and platform.module ~= ""
   and status_state:match("^requested")
 ngx.print('<fieldset id="rip-keys" data-failed="', escape(failed),
+  '" data-clear-failed="', escape(clear_failed),
+  '" data-no-status="', escape(no_status), '" data-no-response="', escape(no_response),
   '" data-requesting="', escape(extracting), '"',
   requesting and ' data-poll="1"' or '', '><legend>',
   T"RIP device keys", '</legend>')
 if platform.eck == "1" then
-  ngx.print('<p id="rip-keys-status" role="status">', escape(status_text),
-    T"Device keys are cached in /tmp: every parameter readable with those keys is decrypted below. The cache is lost on reboot; remove it manually after use.", '</p>',
+  ngx.print('<p>', T"The keys in /tmp decrypt the parameters shown below. The modem clears the cache on reboot.", '</p>',
+    '<p id="rip-keys-status" role="status"></p>',
     '<button type="button" class="btn" id="rip-keys-clear" data-command="clear">',
     T"Remove keys", '</button>')
 elseif platform.module and platform.module ~= "" then
-  ngx.print('<p>', T"Load the temporary", ' ', escape(platform.module), ' ',
-    T"module from github.com/pedro-n-rocha/secr to read the device keys from kernel RAM and decrypt the encrypted parameters below. The module is never written to flash, it is removed immediately after the dump and everything is lost on reboot. Use at your own risk.", '</p>',
+  ngx.print('<p>', T"Extract keys reads the device keys from kernel memory using", ' ',
+    '<code>', escape(platform.module), '</code>. ',
+    has_download and T"The modem downloads this module from GitHub if a verified copy is missing from /tmp."
+      or T"This module is included in the GUI and works without internet access.", ' ',
+    T"The module is unloaded after extraction. The extracted keys are stored in /tmp until reboot or manual removal.", '</p>',
     '<p id="rip-keys-status" role="status">', escape(status_text), '</p>')
+  if has_download then
+    local show_help = status_error == "module download failed"
+      or status_error == "cannot verify the downloaded module checksum"
+    ngx.print('<div id="rip-keys-download-help"', show_help and '' or ' hidden', '><ol>',
+      '<li>', T"On a device with internet access, download the module for this modem.", ' <a href="',
+      escape(platform.module_url), '" target="_blank" rel="noopener noreferrer">', escape(platform.module), '</a></li>',
+      '<li>', T"Use SCP to copy the file to the modem. Use this exact destination path, including the filename.",
+      ' <code>', escape(platform.module_cache), '</code>. ',
+      T"If your SCP client defaults to SFTP, use", ' <code>scp -O</code>.</li>',
+      '<li>', T"Click Extract keys again. The modem verifies the file before loading it. A matching file lets you extract the keys without internet access on the modem.", '</li>',
+      '</ol></div>')
+  end
   ngx.print('<button type="button" class="btn" id="rip-keys-extract" data-command="extract" data-pending="',
     escape(extracting), '"', requesting and ' disabled' or '', '>', T"Extract keys", '</button>')
 else
@@ -236,18 +259,22 @@ ngx.print('<script>\
   var section = document.getElementById("rip-keys");\
   if (!section) return;\
   var status = document.getElementById("rip-keys-status");\
-  var failed = section.getAttribute("data-failed");\
+var downloadHelp = document.getElementById("rip-keys-download-help");\
   var busy = false;\
   var token = function() { return $("meta[name=CSRFtoken]").attr("content"); };\
 \
   function showError(button, error) {\
     busy = false;\
     button.prop("disabled", false);\
-    status.textContent = failed + (error ? " " + error : "");\
+  var failure = section.getAttribute(button.data("command") === "clear" ? "data-clear-failed" : "data-failed");\
+  status.textContent = error === "request timed out" ? section.getAttribute("data-no-status")\
+    : failure + " " + (error || section.getAttribute("data-no-response"));\
+  if (downloadHelp) downloadHelp.hidden = error !== "module download failed"\
+    && error !== "cannot verify the downloaded module checksum";\
   }\
 \
   function poll(button, deadline) {\
-    if (Date.now() >= deadline) { showError(button); return; }\
+  if (Date.now() >= deadline) { showError(button, "request timed out"); return; }\
     function retry() { window.setTimeout(function() { poll(button, deadline); }, 2000); }\
     $.ajax({ url: "/modals/modgui-modal.lp", type: "POST", dataType: "json", timeout: 8000,\
       data: { action: "rip_status", CSRFtoken: token() }\
@@ -275,6 +302,7 @@ ngx.print('<script>\
     busy = true;\
     var button = $(this);\
     button.prop("disabled", true);\
+  if (downloadHelp) downloadHelp.hidden = true;\
     if (button.data("pending")) status.textContent = button.data("pending");\
     $.ajax({ url: "/modals/modgui-modal.lp", type: "POST", dataType: "json", timeout: 10000,\
       data: { action: "rip_keys", command: button.data("command"), CSRFtoken: token() }\
