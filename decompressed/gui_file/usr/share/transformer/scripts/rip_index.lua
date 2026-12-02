@@ -83,7 +83,11 @@ function M.read()
   if not entries then return end
   local flags = {}
   for id, entry in pairs(entries) do
-    flags[id] = { encrypted = entry.encrypted, writable = entry.writable }
+    flags[id] = {
+      encrypted = entry.encrypted,
+      writable = entry.writable,
+      protected = entry.encrypted or entry.signed or entry.mcv,
+    }
   end
   return flags
 end
@@ -117,15 +121,35 @@ M.modules = {
   { arch = "aarch64", release = "^4%.1%.45", url = base_url .. "r2secr.arm64.4.1.45.ko",
     sha256 = "eff63cc4e57f092933a80242a23b618cbcbbc836335630936e4b424081c6f8ea" },
   { arch = "mips", release = "^3%.4%.11", url = base_url .. "r2secr.mips.3.4.11-rt19.ko",
-    sha256 = "2150959df3061ad9bbf049c3c444c1cb737ba21205a3edc920b7b9e2a3a3edd8" },
+    sha256 = "2150959df3061ad9bbf049c3c444c1cb737ba21205a3edc920b7b9e2a3a3edd8",
+    require_symbol = "r2secr" },
+
   { arch = "mips", release = "^2%.6", url = base_url .. "r2secr.mips.2.6.ko",
     sha256 = "692cc1fedde821280347282555ffb15cdcb96f5e7cabec633a81186946ba03f0" }
 }
 
+local function has_required_symbol(module)
+  if not module.require_symbol then return true end
+  -- The MIPS 3.4.11 module dereferences this symbol during init.
+  local file = io.open("/proc/kallsyms", "r")
+  if not file then return false end
+  for line in file:lines() do
+    local address, name = line:match("^(%x+)%s+%S%s+(%S+)%s*$")
+    if name == module.require_symbol and address:find("[^0]") then
+      file:close()
+      return true
+    end
+  end
+  file:close()
+  return false
+end
+
 function M.supported(arch, release)
   arch, release = tostring(arch or ""), tostring(release or "")
   for _, module in ipairs(M.modules) do
-    if arch == module.arch and release:match(module.release) then return module end
+    if arch == module.arch and release:match(module.release) and has_required_symbol(module) then
+      return module
+    end
   end
 end
 
@@ -222,6 +246,9 @@ end
 -- Everything is temporary: the module is loaded from /tmp and removed right
 -- after the dump, and the extracted keys only live in /tmp until reboot.
 function M.extract(module)
+  if not has_required_symbol(module) then
+    return nil, "No temporary key module is available for this platform"
+  end
   local ko = M.module_cache_path(shell("uname -r"))
   if module.local_path then
     local address = M.cmdline_secrets_address()

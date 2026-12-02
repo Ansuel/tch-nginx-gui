@@ -217,6 +217,42 @@ assert(table.concat(output):find("The RIP inventory is unavailable", 1, true))
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
+    def test_plain_firmware_keys_download_without_loading_a_module(self):
+        result = run_lua(RIP_MOCK + r'''
+role, names = "admin", {}
+rpc["rpc.system.modgui.utility.rip_status"] =
+  "arch=mips;release=3.4.11-rt19;eck=0;module=r2secr.mips.3.4.11-rt19.ko"
+local index = "0032=000,0120=000,0121=000"
+rpc["rpc.system.modgui.utility.rip_index"] = index
+rpc["rpc.system.modgui.utility.rip_values"] =
+  "0120=" .. string.rep("ff", 256) .. ",0121=" .. string.rep("00", 31) .. "0a"
+dofile(snippet)
+local html = table.concat(output)
+local prefix = ' href="data:application/octet-stream,'
+assert(html:find('download="rip-0120.osik"' .. prefix .. string.rep("%ff", 256) .. '"', 1, true))
+assert(html:find('download="rip-0121.osck"' .. prefix .. string.rep("%00", 31) .. '%0a"', 1, true))
+assert(not html:find('id="rip-keys-extract"', 1, true))
+
+local keys = rpc["rpc.system.modgui.utility.rip_values"]
+rpc["rpc.system.modgui.utility.rip_values"] = "0121=0000"
+output = {}
+dofile(snippet)
+html = table.concat(output)
+assert(not html:find('download="rip-', 1, true))
+assert(not html:find('id="rip-keys-extract"', 1, true))
+rpc["rpc.system.modgui.utility.rip_values"] = keys
+
+for _, extra in ipairs({",0118=001", ",0105=101", ",ffff=00"}) do
+  rpc["rpc.system.modgui.utility.rip_index"] = index .. extra
+  output = {}
+  dofile(snippet)
+  html = table.concat(output)
+  assert(not html:find('download="rip-', 1, true))
+  assert(html:find('id="rip-keys-extract"', 1, true))
+end
+''', RIP_SNIPPET)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_module_download_recovery_uses_the_modem_path(self):
         result = run_lua(RIP_MOCK + r'''
 role = "admin"
@@ -321,6 +357,8 @@ for _, device in ipairs({4, 5, 12}) do
   assert(result["0119"].writable == true) -- plain record rewritten in place keeps bit 30
   assert(result["0102"].writable == false and result["0105"].writable == false)
   assert(result["0105"].encrypted == true and result["abcd"].encrypted == true)
+  assert(result["0118"].protected and result["0105"].protected and result["abcd"].protected)
+  assert(not result["8001"].protected and not result["0119"].protected)
   assert(table.concat(opens, ",") == "/proc/mtd,/dev/mtd" .. device .. "ro")
   assert(#offsets == #entries)
   for i, offset in ipairs(offsets) do
@@ -408,7 +446,6 @@ assert(next(rip.parse_dmesg("insmod: can't insert module")) == nil)
 assert(rip.supported("armv7l", "3.4.11-rt19").url:find("arm.3.4.11"))
 assert(rip.supported("armv7l", "4.1.38 SMP").url:find("arm.4.1.38"))
 assert(rip.supported("aarch64", "4.1.45").url:find("arm64"))
-assert(rip.supported("mips", "3.4.11-rt19").url:find("mips.3.4"))
 assert(rip.supported("mips", "2.6.32.1").url:find("mips.2.6"))
 assert(rip.supported("mipsel", "2.6.32") == nil)
 assert(rip.supported("mips", "3.10.108") == nil)
@@ -424,9 +461,7 @@ local runs, files, downloads = {}, {}, 0
 local insmod_ok, dmesg, ko_path = true, nil, nil
 local ko_sha = nil
 
-local module = rip.supported("mips", "3.4.11-rt19")
-ko_path, ko_sha = "/tmp/r2secr-3.4.11-rt19.ko", module.sha256
-local download_sha = ko_sha
+local download_sha, symbols
 local download_result = 0
 
 _G.os = setmetatable({}, { __index = os })
@@ -457,6 +492,9 @@ io.popen = function(cmd)
   return { read = function() return out end, close = function() end }
 end
 io.open = function(path, mode)
+  if path == "/proc/kallsyms" and symbols then
+    return { lines = function() return symbols:gmatch("[^\n]+") end, close = function() end }
+  end
   if mode == "wb" and path:find("^/tmp/") then
     files[path] = ""
     return { write = function(_, data) files[path] = data end, close = function() end }
@@ -467,6 +505,22 @@ io.open = function(path, mode)
   end
   return nil
 end
+
+assert(not rip.supported("mips", "3.4.11-rt19"))
+symbols = "c0001000 D r2secr_struct\n00000000 D r2secr\nc0001000 D r2secr [other]"
+assert(not rip.supported("mips", "3.4.11-rt19"))
+local blocked_symbols = symbols
+symbols = symbols .. "\nc0001000 D r2secr"
+local module = assert(rip.supported("mips", "3.4.11-rt19"))
+assert(module.url:find("mips.3.4"))
+local supported_symbols = symbols
+symbols = blocked_symbols
+local result, reason = rip.extract(module)
+assert(not result and reason == "No temporary key module is available for this platform")
+assert(#runs == 0 and downloads == 0)
+symbols = supported_symbols
+ko_path, ko_sha = "/tmp/r2secr-3.4.11-rt19.ko", module.sha256
+download_sha = ko_sha
 
 dmesg = table.concat({
   "[ 10.0] r2secr : c0001000 ",

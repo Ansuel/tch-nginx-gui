@@ -15,12 +15,15 @@ local function rpc_value(path)
 end
 
 local packed_index = rpc_value("rpc.system.modgui.utility.rip_index")
-local index
+local index, plain_index
 if packed_index ~= "" then
   index = {}
-  for id, encrypted, writable in packed_index:gmatch("(%x%x%x%x)=([01])([01])") do
+  plain_index = true
+  for id, encrypted, writable, protected in packed_index:gmatch("(%x%x%x%x)=([01])([01])([01]?)") do
     index[id] = { encrypted = encrypted == "1", writable = writable == "1" }
+    plain_index = plain_index and encrypted == "0" and protected == "0"
   end
+  plain_index = plain_index and next(index) ~= nil
 end
 
 local platform = {}
@@ -28,8 +31,7 @@ for key, value in rpc_value("rpc.system.modgui.utility.rip_status"):gmatch("([%w
   platform[key] = value
 end
 
--- Values decrypted by Transformer with the keys extracted from kernel RAM
--- (see the rip_index shared library). Empty unless keys were extracted.
+-- Plain values from flash and, when available, values unlocked by cached keys.
 local decrypted = {}
 for id, hex in rpc_value("rpc.system.modgui.utility.rip_values"):gmatch("(%x%x%x%x)=([0-9a-f]+)") do
   if #hex % 2 == 0 then decrypted[id] = hex end
@@ -168,7 +170,7 @@ elseif status_error then
   status_text = status_error == "request timed out" and no_status or failed .. " " .. status_error
 end
 
-local requesting = platform.eck ~= "1" and platform.module and platform.module ~= ""
+local requesting = not plain_index and platform.eck ~= "1" and platform.module and platform.module ~= ""
   and status_state:match("^requested")
 ngx.print('<fieldset id="rip-keys" data-failed="', escape(failed),
   '" data-clear-failed="', escape(clear_failed),
@@ -181,6 +183,20 @@ if platform.eck == "1" then
     '<p id="rip-keys-status" role="status"></p>',
     '<button type="button" class="btn" id="rip-keys-clear" data-command="clear">',
     T"Remove keys", '</button>')
+elseif plain_index then
+  ngx.print('<p>', T"The RIP records are unencrypted and unsigned.", '</p>')
+  local firmware_keys = {
+    { id = "0120", extension = "osik", size = 256, label = T"Download OSIK" },
+    { id = "0121", extension = "osck", size = 32, label = T"Download OSCK" },
+  }
+  for _, key in ipairs(firmware_keys) do
+    local hex = index[key.id] and decrypted[key.id]
+    if hex and #hex == key.size * 2 then
+      local bytes = hex:gsub("%x%x", "%%%0")
+      ngx.print('<a class="btn" download="rip-', key.id, '.', key.extension,
+        '" href="data:application/octet-stream,', bytes, '">', key.label, '</a> ')
+    end
+  end
 elseif platform.module and platform.module ~= "" then
   ngx.print('<p>', T"Extract keys reads the device keys from kernel memory using", ' ',
     '<code>', escape(platform.module), '</code>. ',
