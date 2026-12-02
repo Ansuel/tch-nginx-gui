@@ -38,25 +38,6 @@ fi
 
 mkdir -p compressed
 
-for index in "${modular_dir[@]}"; do
-
-	cd decompressed/$index
-
-	#Creating md5sum file for status led eventing
-	if [[ $index == "gui_file" ]]; then
-		md5sum tmp/status-led-eventing.lua_new > tmp/status-led-eventing.md5sum
-	fi
-
-	#Creating md5sum for every ledfw_support modular dir
-	if [[ $index == *"ledfw_support"* ]]; then
-		md5sum etc/ledfw/stateMachines.lua > stateMachines.md5sum
-	fi
-
-	BZIP2=-9 tar --mtime='2018-01-01' -cjf ../../compressed/$index.tar.bz2 * --owner=0 --group=0
-	cd ../../
-
-done
-
 echo "Creating GUI dir"
 
 if [ -d total ]; then
@@ -72,15 +53,34 @@ if [ ! -d total/tmp ]; then
 fi
 
 for index in "${modular_dir[@]}"; do
-
-	if [ $index == "base" ] || [ $index == "gui_file" ] || [ $index == "traffic_mon" ]; then
-		echo "Copying file from "$index" to GUI dir"
-		cp -dr decompressed/$index/* total
-	elif [ "$index" != "luci_wireless" ] && [ -z "$(echo $index | grep upgrade-pack-)" ]; then
-		cp compressed/$index.tar.bz2 total/tmp
-		echo "Adding specific file from "$index" to tmp virtual dir"
+	if [[ $index == "gui_file" ]]; then
+		(cd decompressed/gui_file && md5sum tmp/status-led-eventing.lua_new > tmp/status-led-eventing.md5sum)
 	fi
+
+	case "$index" in
+		base|gui_file|traffic_mon)
+			rm -f "compressed/$index.tar.bz2"
+			cp -dr "decompressed/$index/"* total
+			;;
+		ledfw_support-specific*)
+			rm -f "compressed/$index.tar.bz2"
+			(
+				cd "decompressed/$index"
+				md5sum etc/ledfw/stateMachines.lua > stateMachines.md5sum
+				BZIP2=-9 tar --mtime='2018-01-01' -cjf "../../total/tmp/$index.tar.bz2" * --owner=0 --group=0
+			)
+			;;
+		*)
+			(
+				cd "decompressed/$index"
+				BZIP2=-9 tar --mtime='2018-01-01' -cjf "../../compressed/$index.tar.bz2" * --owner=0 --group=0
+			)
+			case "$index" in
+				luci_wireless|upgrade-pack-*) ;;
+				*) cp "compressed/$index.tar.bz2" total/tmp ;;
+			esac
+			;;
+	esac
 done
 
-cd total && BZIP2=-9 tar -cjf ../compressed/GUI$type.tar.bz2 * --owner=0 --group=0
-cd ../
+(cd total && BZIP2=-9 tar -cjf "../compressed/GUI$type.tar.bz2" * --owner=0 --group=0)

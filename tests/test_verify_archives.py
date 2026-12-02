@@ -11,7 +11,7 @@ spec.loader.exec_module(verify)
 
 
 class ArchiveVerification(unittest.TestCase):
-    def test_optional_luci_archive_is_released_but_not_embedded_in_gui(self):
+    def test_verifies_public_and_embedded_archive_sets(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = {
@@ -21,7 +21,8 @@ class ArchiveVerification(unittest.TestCase):
                 'decompressed/gui_file/usr/share/transformer/scripts/upgradegui': '# upgrade',
                 'decompressed/traffic_mon/usr/bin/traffic': '# traffic',
                 'decompressed/luci_wireless/usr/lib/lua/luci/model/tch_wireless.lua': '-- optional',
-                'decompressed/another_module/extra': 'embedded legacy module',
+                'decompressed/ledfw_support-specificTG789/extra': 'embedded LED module',
+                'decompressed/smartphone/extra': 'embedded and public module',
             }
             for name, value in files.items():
                 path = root/name
@@ -31,6 +32,8 @@ class ArchiveVerification(unittest.TestCase):
                     path.chmod(0o755)
             output = root/'compressed'
             output.mkdir()
+            embedded = root/'total/tmp'
+            embedded.mkdir(parents=True)
 
             def pack(path, entries):
                 with tarfile.open(path, 'w:bz2') as archive:
@@ -51,16 +54,28 @@ class ArchiveVerification(unittest.TestCase):
             merged = {'tmp': None}
             for module in (root/'decompressed').iterdir():
                 entries = {name: module/name for name in verify.tree_entries(module)}
-                pack(output/(module.name+'.tar.bz2'), entries)
                 if module.name in ('base', 'gui_file', 'traffic_mon'):
                     merged.update(entries)
-                elif module.name != 'luci_wireless':
-                    merged['tmp/'+module.name+'.tar.bz2'] = output/(module.name+'.tar.bz2')
+                    continue
+                filename = module.name+'.tar.bz2'
+                path = (embedded if module.name.startswith('ledfw_support-specific') else output)/filename
+                pack(path, entries)
+                if module.name != 'luci_wireless':
+                    merged['tmp/'+filename] = path
             pack(output/'GUI.tar.bz2', merged)
             verify.verify_build(root)
             with tarfile.open(output/'GUI.tar.bz2') as archive:
                 self.assertFalse(any('luci_wireless' in n or '/lua/luci/' in n for n in archive.getnames()))
-            self.assertTrue((output/'luci_wireless.tar.bz2').is_file())
+                self.assertIn('tmp/ledfw_support-specificTG789.tar.bz2', archive.getnames())
+                self.assertIn('tmp/smartphone.tar.bz2', archive.getnames())
+                self.assertIn('usr/bin/traffic', archive.getnames())
+            self.assertEqual(
+                {path.name for path in output.iterdir()},
+                {'GUI.tar.bz2', 'luci_wireless.tar.bz2', 'smartphone.tar.bz2'},
+            )
+            (output/'ledfw_support-specificTG789.tar.bz2').touch()
+            with self.assertRaisesRegex(ValueError, 'Unexpected archive set'):
+                verify.verify_build(root)
 
     def test_rejects_corrupt_structure_permissions_contents_and_links(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -77,26 +77,31 @@ def verify_build(root):
             raise ValueError(f'Missing required file: {path}')
         if not path.stat().st_mode & 0o111:
             raise ValueError(f'Required script is not executable: {path}')
-    expected_archives = set()
-    for module in sorted(sources.iterdir()):
-        if module.is_dir():
-            filename = module.name + '.tar.bz2'
-            verify_archive(output / filename, tree_entries(module))
-            expected_archives.add(filename)
     merged = {}
-    for module in ('base', 'gui_file', 'traffic_mon'):
+    core_modules = ('base', 'gui_file', 'traffic_mon')
+    for module in core_modules:
         merged.update(tree_entries(sources / module))
     merged['tmp'] = ('dir', 0o777, None)
-    for filename in expected_archives:
-        if filename not in ('base.tar.bz2', 'gui_file.tar.bz2', 'traffic_mon.tar.bz2', 'luci_wireless.tar.bz2') and not filename.startswith('upgrade-pack-'):
-            merged['tmp/' + filename] = file_entry(output / filename)
+    expected_archives = set()
+    for module in sorted(sources.iterdir()):
+        if not module.is_dir() or module.name in core_modules:
+            continue
+        filename = module.name + '.tar.bz2'
+        if module.name.startswith('ledfw_support-specific'):
+            archive = root / 'total/tmp' / filename
+        else:
+            archive = output / filename
+            expected_archives.add(filename)
+        verify_archive(archive, tree_entries(module))
+        if module.name != 'luci_wireless' and not module.name.startswith('upgrade-pack-'):
+            merged['tmp/' + filename] = file_entry(archive)
     gui = 'GUI' + suffix + '.tar.bz2'
     verify_archive(output / gui, merged)
     expected_archives.add(gui)
     actual = {path.name for path in output.glob('*.tar.bz2')}
     if actual != expected_archives:
         raise ValueError(f'Unexpected archive set: {actual ^ expected_archives}')
-    print(f'Verified {len(expected_archives)} archives: content, permissions, symlinks, ownership and required files.')
+    print(f'Verified {len(expected_archives)} release archives and their embedded modules.')
 
 
 if __name__ == '__main__':

@@ -213,12 +213,16 @@ function M.cmdline_secrets_address()
   return address and tonumber(address, 16)
 end
 
+function M.module_cache_path(release)
+  local kernel = release:gsub("[^%w%+%.%-]", "-")
+  return "/tmp/r2secr-" .. kernel .. ".ko"
+end
+
 -- The web worker runs as nobody, so this runs inside Transformer (root).
 -- Everything is temporary: the module is loaded from /tmp and removed right
 -- after the dump, and the extracted keys only live in /tmp until reboot.
 function M.extract(module)
-  local kernel = (shell("uname -r"):gsub("%s+$", "")):gsub("[^%w%+%.%-]", "-")
-  local ko = "/tmp/r2secr-" .. kernel .. ".ko"
+  local ko = M.module_cache_path(shell("uname -r"))
   if module.local_path then
     local address = M.cmdline_secrets_address()
     if not address then return nil, "no secrets pointer in the kernel cmdline" end

@@ -196,7 +196,7 @@ html = table.concat(output)
 assert(html:find('id="rip-keys-extract"', 1, true))
 assert(not html:find('data-poll="1"', 1, true))
 assert(not html:find('" disabled>Extract keys', 1, true))
-assert(html:find("The key extraction failed. request timed out", 1, true))
+assert(html:find('role="status">The modem did not confirm the extraction result within 5 minutes.', 1, true))
 
 output, available, opened = {}, false, {}
 dofile(snippet)
@@ -213,6 +213,35 @@ output, available = {}, false
 opened = {}
 dofile(snippet)
 assert(table.concat(output):find("The RIP inventory is unavailable", 1, true))
+''', RIP_SNIPPET)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+    def test_module_download_recovery_uses_the_modem_path(self):
+        result = run_lua(RIP_MOCK + r'''
+role = "admin"
+local path = "rpc.system.modgui.utility.rip_status"
+local url = "https://raw.githubusercontent.com/pedro-n-rocha/secr/master/r2secr.mips.2.6.ko"
+local remote = "arch=mips;release=2.6.32.1;eck=0;module=r2secr.mips.2.6.ko"
+  .. ";module_url=" .. url .. ";module_cache=/tmp/r2secr-2.6.32.1.ko"
+local function render(state)
+  output = {}
+  rpc[path] = state
+  dofile(snippet)
+  return table.concat(output)
+end
+for _, failure in ipairs({"module download failed", "cannot verify the downloaded module checksum"}) do
+  local html = render(remote .. ";state=error:" .. failure)
+  assert(html:find('role="status">The key extraction failed. ' .. failure, 1, true))
+  assert(html:find('id="rip-keys-download-help"><ol>', 1, true))
+  assert(html:find('href="' .. url .. '"', 1, true))
+  assert(html:find('<code>/tmp/r2secr-2.6.32.1.ko</code>', 1, true))
+end
+assert(render(remote .. ";state=error:insmod failed"):find('id="rip-keys-download-help" hidden>', 1, true))
+local html = render("arch=armv7l;release=4.1.52;eck=0;module=r2secr.arm.4.1.52-cmdline.ko"
+  .. ";module_url=;module_cache=;state=error:cannot copy the bundled module")
+assert(html:find("This module is included in the GUI and works without internet access.", 1, true))
+assert(not html:find('id="rip-keys-download-help"', 1, true))
 ''', RIP_SNIPPET)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -384,6 +413,7 @@ assert(rip.supported("mips", "2.6.32.1").url:find("mips.2.6"))
 assert(rip.supported("mipsel", "2.6.32") == nil)
 assert(rip.supported("mips", "3.10.108") == nil)
 assert(rip.supported("armv7l", "4.1.52").local_path)
+assert(rip.module_cache_path("2.6.32.1+") == "/tmp/r2secr-2.6.32.1+.ko")
 ''', RIP_INDEX)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -479,6 +509,10 @@ end
 files[ko_path], download_sha, download_result = nil, ko_sha, 1
 local ok, err = rip.extract(module)
 assert(not ok and err == "module download failed" and not files[ko_path])
+local previous_downloads = downloads
+files[ko_path] = ko_sha -- copied to the modem over the LAN after the download failed
+assert(rip.extract(module))
+assert(downloads == previous_downloads)
 download_result = 0
 
 insmod_ok = false
