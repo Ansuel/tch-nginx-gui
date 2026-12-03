@@ -1,0 +1,21 @@
+local config_bwlimit = "bwlimit"
+
+-- uci.bwlimit
+mapper("uci_1to1").registerConfigMap(config_bwlimit)
+
+-- uci.bwlimit.config
+local bwlimit_config = {
+  config = config_bwlimit,
+  section = "config",
+  type = "bwlimit",
+  options = { "enabled", "disable_fastcache", "lan_if" },
+}
+mapper("uci_1to1").registerSimpleMap(bwlimit_config)
+
+-- uci.bwlimit.device.{i}
+local bwlimit_device = {
+  config = config_bwlimit,
+  type = "device",
+  options = { "mac", "name", "down", "up", "enabled" },
+}
+mapper("uci_1to1").registerNamedMultiMap(bwlimit_device)

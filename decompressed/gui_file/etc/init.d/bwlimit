@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+
+# Per-device bandwidth limiter (see /usr/share/transformer/scripts/bwlimit.sh)
+
+START=100
+STOP=5
+
+start() {
+	sh /usr/share/transformer/scripts/bwlimit.sh apply
+}
+
+stop() {
+	sh /usr/share/transformer/scripts/bwlimit.sh stop
+}

@@ -1,0 +1,7 @@
+#!/bin/sh
+
+# The LAN bridge can be recreated when the LAN interface is reloaded: put the limits back
+[ "$ACTION" = ifup ] && [ "$INTERFACE" = lan ] || exit 0
+[ "$(uci -q get bwlimit.config.enabled)" = "1" ] || exit 0
+
+sh /usr/share/transformer/scripts/bwlimit.sh apply >/dev/null 2>&1 &
