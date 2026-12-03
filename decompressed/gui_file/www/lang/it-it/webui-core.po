@@ -4899,7 +4899,7 @@ msgid "No limits set"
 msgstr "Nessun limite impostato"
 
 msgid "Applying changes..."
-msgid "Applicazione delle modifiche..."
+msgstr "Applicazione delle modifiche..."
 
 msgid "device with a limit"
 msgstr "dispositivo con limite"

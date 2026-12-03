@@ -125,7 +125,7 @@ $(function () {
     function refresh() {
         // every 3 seconds while the limits are being applied, otherwise about every 9
         var pending = $(element).find(".content").attr("data-pending") === "1";
-        if (!pending && Date.now() - last < 8500) return;
+        if (!pending && Date.now() - last < 4500) return;
         last = Date.now();
         var send = window.modguiDashboardRead || $.ajax;
         return send({url: "/ajax/get_card.lua?modal=/modals/bwlimit-modal.lp",

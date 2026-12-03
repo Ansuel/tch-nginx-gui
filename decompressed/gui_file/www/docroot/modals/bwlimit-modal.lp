@@ -224,6 +224,7 @@ local mapValid = {
 local rows = buildRows()
 local deviceErrors = {}
 local devicesChanged = false
+local saved = false
 
 if ngx.var.request_method == "POST" then
     local args = ngx.req.get_post_args()
@@ -232,6 +233,7 @@ if ngx.var.request_method == "POST" then
         for _, err in ipairs(deviceErrors) do
             message_helper.pushMessage(err, "error")
         end
+        saved = #deviceErrors == 0
     end
 end
 
@@ -260,11 +262,16 @@ if statusText == "" then statusText = T"not applied yet" end
 local statusLight = "2"
 if plain(data["enabled"]) ~= "1" then
     statusLight = "0"
+elseif saved then
+    statusLight = "2"
+    statusText = T"Applying changes..."
 elseif status.state == "error" then
     statusLight = "4"
 elseif status.state == "active" then
     statusLight = "1"
 end
+
+local statusFinal = statusLight ~= "2" or #order == 0
 
 ngx.print('\n\n')
 ngx.print(ui_helper.createHeader(T"Bandwidth Limiter", false, false))
@@ -278,7 +285,7 @@ ngx.print('\n      <fieldset>\n        ')
 ngx.print(ui_helper.createSwitch(T"Enabled", "enabled", data["enabled"], nil, helpmsg["enabled"]),
           ui_helper.createSwitch(T"Turn Fast Cache off while limits are active", "disable_fastcache", data["disable_fastcache"], nil, helpmsg["disable_fastcache"]),
           '<div class="control-group"><label class="control-label">', esc(T"Status"), '</label>',
-          '<div class="controls" id="bwlimit-status">', ui_helper.createSimpleLight(statusLight, esc(statusText)), '</div></div>')
+          '<div class="controls" id="bwlimit-status" data-final="', statusFinal and "1" or "0", '">', ui_helper.createSimpleLight(statusLight, esc(statusText)), '</div></div>')
 ngx.print('<div class="bwlimit-notes" style="margin: 5px 0 20px 0; padding: 0 20px 0 12px; max-width: 900px; box-sizing: border-box;">',
           '<p style="margin: 0 0 8px 0;">', esc(T"Fast Cache speeds up routing but lets traffic skip the limiter: leave this on for the limits to work. It is turned back on when no limit is active."), '</p>',
           '<p style="margin: 0;">', esc(T"Speeds are in Mbit/s (for example 20 or 0.5). Leave a field empty for no limit. Download is internet to the device, upload is device to internet."), '</p>',
@@ -309,15 +316,18 @@ $("#bwlimit-table input").on("input", function () {
 // The engine applies the changes after the page is built: ask again for a few seconds
 // and update the status text, so there is no need to close and reopen the modal
 (function () {
-    var tries = 0;
+    var tries = 0, started = Date.now(), finished = false;
     function poll() {
         var node = $("#bwlimit-status");
-        if (!node.length || ++tries > 10) return;
+        if (finished || !node.length || ++tries > 40) return;
+        if (node.attr("data-final") === "1") return;
         $.ajax({url: "/modals/bwlimit-modal.lp", type: "GET", dataType: "html", cache: false})
             .done(function (html) {
                 var fresh = $("<div>").append($.parseHTML(html, document, false)).find("#bwlimit-status");
                 var current = $("#bwlimit-status");
-                if (current.length && fresh.length) current.html(fresh.html());
+                if (!current.length || !fresh.length || Date.now() - started < 3000) return;
+                current.html(fresh.html());
+                if (fresh.attr("data-final") === "1") finished = true;
             })
             .always(function () { window.setTimeout(poll, 1000); });
     }
