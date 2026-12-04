@@ -120,6 +120,30 @@ radio from receiving configuration even when a remote booster updates correctly.
 
 ## Validation and limits
 
+Integrated Quantenna needs an additional runtime check: verify that the local
+agent's `multiap.controller.agent_info` inventory includes the 5 GHz radio and
+its BSS, then check credentials on the coprocessor itself. `Connected`, matching
+UCI credentials and an operational `wireless.radio` entry do not establish that
+MultiAP discovered or manages that radio. Discovery can differ from the Wi-Fi
+service's own inventory. Additional Quantenna BSS managed independently by LuCI
+are not automatically included in the native agent's fronthaul list.
+
+On a DGA4130, the native agent advertised only 2.4 GHz following a software
+reboot, even after the Quantenna became operational and the agent reported
+`Connected`. The 5 GHz BSSID was still absent more than four minutes after the
+reboot request. The agent logged that it could not initialize `wl1` during
+startup. Restarting only the native agent once the Quantenna was ready restored
+the radio and its BSSID to the controller inventory.
+
+On supported Quantenna firmware the installer wraps the native agent's
+launch command. The wrapper waits up to 90 seconds for the configured, enabled
+Quantenna BSSes to be operational and have a BSSID. It then runs the original
+agent command even if the wait times out. Systems without an enabled
+Quantenna BSS in the agent's list start without waiting.
+On the same DGA4130, a software reboot with the wrapper restored the 5 GHz
+BSSID automatically and retained the connected Ethernet extender. Behavior
+after power removal remains unverified.
+
 Live validation with a native MultiAP 1.1.24 DGA4130 controller and DGA4132
 Ethernet booster covered:
 
