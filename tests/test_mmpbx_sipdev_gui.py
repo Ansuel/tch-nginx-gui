@@ -118,8 +118,8 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
     def test_internal_calls_tab_and_paths(self):
         self.assertIn('{"mmpbx-internalcalls-modal.lp", T"Internal Calls"}', TABS.read_text())
         source = INTERNAL_MODAL.read_text()
-        for path in ('"uci.mmpbxinternalnet.profile."', '"uci.mmpbx.internal_map_"',
-                     '"uci.mmpbx.incoming_map_"', '"uci.mmpbx.profile."',
+        for path in ('"uci.mmpbxinternalnet.profile."', '"uci.mmpbx.internal_map.@internal_map_"',
+                     '"uci.mmpbx.incoming_map.@incoming_map_"', '"uci.mmpbx.profile."',
                      'internal_network = "internal_net"'):
             self.assertIn(path, source)
         # delete removes the four sections of the profile
@@ -128,6 +128,8 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
                         'remove("mmpbx", "incoming_map", "incoming_map_" .. name)'):
             self.assertIn(section, source)
         self.assertIn('"internal_profile_" .. free_n', source)
+        # transformer addresses named sections as uci.<config>.<type>.@<section>.
+        self.assertNotRegex(source, r'uci\.mmpbx\.(incoming|internal)_map_')
         self.assertEqual(source.count("proxy.apply()"), 1)
         for forbidden in ("Home Assistant", "HA "):
             self.assertNotIn(forbidden, source)

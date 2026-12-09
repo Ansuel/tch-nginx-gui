@@ -74,13 +74,13 @@ local function set_list(path, values)
 end
 
 local function read_profile(name)
-  local map = "uci.mmpbx.incoming_map_" .. name .. "."
+  local map = "uci.mmpbx.incoming_map.@incoming_map_" .. name .. "."
   return {
     name = name,
     number = get_value(profile_path .. "@" .. name .. ".number"),
     enabled = get_value(profile_path .. "@" .. name .. ".enabled") ~= "0",
     ring = get_list(map .. "device."),
-    from = get_value("uci.mmpbx.internal_map_" .. name .. ".device"),
+    from = get_value("uci.mmpbx.internal_map.@internal_map_" .. name .. ".device"),
   }
 end
 
@@ -166,10 +166,10 @@ local function save(posted)
   for _, item in ipairs(rows) do
     local cur, row = item.current, item.row
     if cur.from ~= row.from then
-      proxy.set("uci.mmpbx.internal_map_" .. item.name .. ".device", row.from)
+      proxy.set("uci.mmpbx.internal_map.@internal_map_" .. item.name .. ".device", row.from)
     end
     if not list_equal(cur.ring, row.ring) then
-      set_list("uci.mmpbx.incoming_map_" .. item.name .. ".device.", row.ring)
+      set_list("uci.mmpbx.incoming_map.@incoming_map_" .. item.name .. ".device.", row.ring)
     end
   end
   if new_row then
@@ -177,13 +177,13 @@ local function save(posted)
     proxy.add("uci.mmpbx.profile.", name)
     proxy.set("uci.mmpbx.profile.@" .. name .. ".config", "mmpbxinternalnet")
     proxy.add("uci.mmpbx.internal_map.", "internal_map_" .. name)
-    proxy.set("uci.mmpbx.internal_map_" .. name .. ".profile", name)
+    proxy.set("uci.mmpbx.internal_map.@internal_map_" .. name .. ".profile", name)
     if new_row.from ~= "" then
-      proxy.set("uci.mmpbx.internal_map_" .. name .. ".device", new_row.from)
+      proxy.set("uci.mmpbx.internal_map.@internal_map_" .. name .. ".device", new_row.from)
     end
     proxy.add("uci.mmpbx.incoming_map.", "incoming_map_" .. name)
-    proxy.set("uci.mmpbx.incoming_map_" .. name .. ".profile", name)
-    set_list("uci.mmpbx.incoming_map_" .. name .. ".device.", new_row.ring)
+    proxy.set("uci.mmpbx.incoming_map.@incoming_map_" .. name .. ".profile", name)
+    set_list("uci.mmpbx.incoming_map.@incoming_map_" .. name .. ".device.", new_row.ring)
   end
   proxy.apply()
   return nil, true
