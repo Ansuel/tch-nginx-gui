@@ -1,0 +1,51 @@
+# SIP extensions (mmpbx)
+
+The GUI can add SIP extensions to the modem telephony stack. A SIP client, such as a softphone or an app, registers directly on the modem and behaves like another phone on the line. It can receive calls from the operator line and call the FXS phones.
+
+## How it works
+
+The mod ships the Technicolor `mmpbxrvsipdev` plugin from firmware 16.3, converted to load on firmware 19.4, and a `libcapn.so.1` stub. The files are in `/usr/share/modgui/mmpbxrvsipdev/`. Their origin and build are in [`tools/mmpbxrvsipdev/README.md`](../tools/mmpbxrvsipdev/README.md).
+
+## Supported devices
+
+The feature is tested only on a DGA4132 with firmware 19.4.0969.
+
+The SIP Device page shows the switch only when all of these are true. Otherwise it shows that the feature is not supported.
+
+- The kernel is `4.1.52*`.
+- `/usr/lib/librv_b2b.so`, `/usr/lib/librv_sips.so` and `/usr/lib/librv_sip.so` exist.
+- The firmware does not ship its own `/rom/usr/lib/mmpbx/libmmpbxrvsipdev.so`.
+
+When you turn the switch on, `mmpbxSipdevApply.sh` checks these again. It also checks two more conditions. If one fails, the script logs the reason and sets the switch back to off.
+
+- `uname -m` is `armv7l`.
+- `/usr/lib/libcapn.so.1` is absent or identical to the shipped stub.
+
+## Enable and disable
+
+Use the switch on the Telephony, SIP Device page (`modgui.var.mmpbx_sipdev`).
+
+- Enable installs the plugin, the stub and a default `/etc/config/mmpbxrvsipdev`, then restarts `mmpbxd`. The script waits up to 60 seconds for the plugin to register and for `mmpbx` to run. If it does not, the script removes the plugin and restarts `mmpbxd` again, so the modem returns to its previous state, and the switch goes back to off.
+- Disable moves the extension configuration to `/etc/modgui-mmpbxrvsipdev.config`, removes the extensions from the `mmpbx` configuration, removes the plugin, and restarts `mmpbxd`. A later enable restores the saved configuration.
+
+Warning: every enable, disable and extension change restarts `mmpbxd`. The phone line can be down for up to 3 minutes. Do not change extensions during a call.
+
+## Add an extension
+
+1. Enable the switch on the SIP Device page.
+2. Add a row in the extension table: user name, URI, name, password and enabled. An empty password field on edit keeps the stored password.
+3. Save. The script adds the extension to `mmpbx` with a default outgoing map and restarts `mmpbxd`.
+4. Register the SIP client with the modem LAN address, the registrar port, the user name and the password. The server settings (port, domain, TCP support and keepalives) are on the same page.
+5. On the Incoming Maps table of the In/Out Mapping page, add the extension to the incoming map of a profile if it must ring on incoming calls.
+
+The Internal Calls tab sets the numbers that ring or call devices inside the modem, including SIP extensions.
+
+## Limits
+
+- At most 10 extensions (`sip_dev_0` to `sip_dev_9`).
+- Push notifications and the T-Voice APN are not supported: the stub `libcapn` always fails. A client that needs a push wake-up must stay registered.
+- Incoming calls to a SIP extension and internal calls from a SIP extension to an FXS phone work. Internal calls from an FXS phone to a SIP extension are not tested.
+
+## Clients behind another router (NAT)
+
+Enable TCP support on the SIP Device page and use SIP over TCP in the client. Large INVITE messages over UDP can be fragmented and lost between the routers. SIP over TCP avoids this.
