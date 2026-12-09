@@ -1,3 +1,4 @@
+import re
 import shutil
 import subprocess
 import unittest
@@ -7,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GUI = ROOT / "decompressed/gui_file"
 MAP = GUI / "usr/share/transformer/mappings/uci/mmpbxrvsipdev.map"
+MODAL = GUI / "www/docroot/modals/mmpbx-sipdevice-modal.lp"
 
 SERVER_OPTIONS = (
     "user_friendly_name", "interface", "registrar_port", "tcp_support",
@@ -27,9 +29,86 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         self.assertIn('section = "global"', source)
         self.assertIn('type = "mmpbxrvsipdev"', source)
 
+    def test_switch_and_server_form(self):
+        source = MODAL.read_text()
+        self.assertIn("uci.modgui.var.mmpbx_sipdev", source)
+        for option in SERVER_OPTIONS + GLOBAL_OPTIONS:
+            if option == "push_notification_support":
+                # Telstra push stays out of the form
+                self.assertNotIn(option, source)
+                continue
+            self.assertIn(f"uci.mmpbxrvsipdev.sip_server.{option}"
+                          if option in SERVER_OPTIONS
+                          else f"uci.mmpbxrvsipdev.global.{option}", source)
+        for hidden in ("push_type", "push_token", "defaultpassword"):
+            self.assertNotIn(hidden, source)
+        # server form and device table only render while the switch is on
+        self.assertIn('if sipdev_enabled then', source)
+
+    def test_switch_change_writes_no_mmpbxrvsipdev_path(self):
+        source = MODAL.read_text()
+        # the switch has its own map and handler; the footer Save posts the whole modal
+        switch_map = source.split("local switch_params = {", 1)[1].split("}", 1)[0]
+        self.assertIn("uci.modgui.var.mmpbx_sipdev", switch_map)
+        self.assertNotIn("mmpbxrvsipdev", switch_map)
+        self.assertIn('(posted.mmpbx_sipdev == "1") ~= (switch_content.mmpbx_sipdev == "1")', source)
+        # when the switch changed, the server and table handlers do not run
+        self.assertIn("if switch_changed then\n    server_content = load_content(server_params)", source)
+        self.assertIn("if sipdev_enabled and not switch_changed then\n  sipdev_data, sipdev_helpmsg = post_helper.handleTableQuery", source)
+        # the server handler runs only in the else branch
+        server = source.split("if switch_changed then\n    server_content", 1)[1]
+        self.assertIn("else\n    server_content, server_helpmsg = post_helper.handleQuery(server_params, server_valid)", server)
+
+    def test_device_table_is_editable_and_named(self):
+        source = MODAL.read_text()
+        for flag in ("canAdd = true", "canEdit = true", "canDelete = true",
+                     "addNamedObject = true", "maxEntries = max_devices", "max_devices = 10"):
+            self.assertIn(flag, source)
+        self.assertIn('sipdev_path = "uci.mmpbxrvsipdev.device."', source)
+        self.assertIn("basepath = sipdev_path", source)
+        self.assertIn('"sip_dev_" .. i', source)
+        self.assertIn("for i = 0, max_devices - 1 do", source)
+
+    def test_password_never_rendered_and_empty_keeps_value(self):
+        source = MODAL.read_text()
+        self.assertIn('type = "password"', source)
+        self.assertIn('row[password_column] = ""', source)
+        self.assertIn('object[key] = nil', source)
+
+    def test_table_columns_do_not_collide_with_form_fields(self):
+        source = MODAL.read_text()
+        table = source.split("local sipdev_columns = {", 1)[1].split("local password_column", 1)[0]
+        column_names = re.findall(r'^    name = "(\w+)"', table, re.M)
+        self.assertTrue(column_names)
+        form_fields = set(SERVER_OPTIONS + GLOBAL_OPTIONS + ("mmpbx_sipdev",))
+        self.assertEqual(form_fields & set(column_names), set())
+        self.assertIn("ext_name = post_helper.getOptionalValidation", source)
+
+    def test_password_dummy_is_not_stored(self):
+        source = MODAL.read_text()
+        self.assertIn('value == "" or value == "********"', source)
+        self.assertIn('sipdev_columns[password_column].default = ""', source)
+
+    def test_status_columns(self):
+        source = MODAL.read_text()
+        self.assertIn("rpc.mmpbx.rvsipdev.", source)
+        for name in ("registered", "clientAddress"):
+            self.assertIn(name, source)
+        self.assertIn(".profileUsable", source)
+
+    def test_unsupported_notice(self):
+        source = MODAL.read_text()
+        for fact in ("/proc/sys/kernel/osrelease", "4.1.52", "/usr/lib/librv_b2b.so",
+                     "/usr/lib/librv_sips.so", "/usr/lib/librv_sip.so",
+                     "/rom/usr/lib/mmpbx/libmmpbxrvsipdev.so"):
+            self.assertIn(fact, source)
+        self.assertIn("alert-error", source)
+
     @unittest.skipUnless(shutil.which("luac"), "luac is not installed")
     def test_lua_sources_parse(self):
-        subprocess.run(["luac", "-p", MAP], check=True)
+        for source in (MAP, MODAL):
+            with self.subTest(source=source.name):
+                subprocess.run(["luac", "-p", source], check=True)
 
 
 if __name__ == "__main__":
