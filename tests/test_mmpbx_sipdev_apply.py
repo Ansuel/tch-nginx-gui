@@ -247,6 +247,19 @@ class MmpbxSipdevApply(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse([c for c in calls if not c.startswith('uci:-q get')])
 
+class CommitApplyRuleTest(unittest.TestCase):
+    RULES = APPLY.parents[1] / 'commitapply/uci_modgui.ca'
+
+    def test_rule_matches_path_reported_by_transformer(self):
+        # transformer reports config.type.section.option, so the type is part of the path
+        pattern, command = next(l for l in self.RULES.read_text().splitlines()
+                                if l.endswith('mmpbxSipdevApply.sh state')).split(' ', 1)
+        self.assertEqual(command, '/usr/share/transformer/scripts/mmpbxSipdevApply.sh state')
+        code = ('print(("modgui.var.var.mmpbx_sipdev"):match(arg[1]) ~= nil, '
+                '("modgui.var.var.mmpbx_sipdev_x"):match(arg[1]) ~= nil)')
+        result = subprocess.run(['lua', '-', pattern], input=code, text=True, capture_output=True)
+        self.assertEqual(result.stdout.split(), ['true', 'false'], result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
