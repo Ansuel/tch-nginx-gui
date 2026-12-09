@@ -1,0 +1,188 @@
+"""The mmpbx SIP extensions switch installs, removes and rolls back the plugin."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+APPLY = (Path(__file__).resolve().parents[1] / 'decompressed/gui_file'
+         / 'usr/share/transformer/scripts/mmpbxSipdevApply.sh')
+
+MMPBX = """mmpbx.sip_dev_0=device
+mmpbx.sip_dev_1=device
+mmpbx.fxs_dev_0=device
+mmpbx.outgoing_map_sip_dev_0=outgoing_map
+mmpbx.outgoing_map_sip_dev_0.device='sip_dev_0'
+mmpbx.incoming_map_1=incoming_map
+mmpbx.incoming_map_1.device='fxs_dev_0' 'sip_dev_0' 'sip_dev_1'
+mmpbx.internal_map_1=internal_map
+mmpbx.internal_map_1.device='sip_dev_1'
+mmpbx.outgoing_map_fxs_dev_0.device='fxs_dev_0'
+"""
+
+PRELUDE = '''
+uci() {
+ echo "uci:$*" >&3
+ case "$*" in
+ *"get modgui.var.mmpbx_sipdev") echo "$SWITCH" ;;
+ *"get mmpbx.state") echo RUNNING ;;
+ *"show mmpbx") printf '%s' "$MMPBX" ;;
+ esac
+}
+ubus() { echo "ubus:$*" >&3; [ "$HEALTH" = ok ]; }
+logger() { echo "log:$*" >&3; }
+uname() { case "$1" in -m) echo "$ARCH" ;; -r) echo "$KERNEL" ;; esac; }
+sleep() { :; }
+mmpbxd_service() { echo "mmpbxd:$*" >&3; }
+rm() { echo "rm:$*" >&3; command rm "$@"; }
+mv() { echo "mv:$*" >&3; case "$*" in *"$FAIL_MV"*) [ -n "$FAIL_MV" ] && return 1 ;; esac; command mv "$@"; }
+cp() { echo "cp:$*" >&3; case "$*" in *"$FAIL_CP"*) [ -n "$FAIL_CP" ] && return 1 ;; esac; command cp "$@"; }
+exec 3>&1
+'''
+
+
+class MmpbxSipdevApply(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for d in ('payload', 'lib/mmpbx', 'etc/config', 'rom/lib/mmpbx'):
+            (self.root / d).mkdir(parents=True)
+        (self.root / 'payload/libmmpbxrvsipdev.so').write_text('plugin')
+        (self.root / 'payload/libcapn.so.1').write_text('capn')
+        (self.root / 'payload/mmpbxrvsipdev.default').write_text('default')
+        for lib in ('b2b', 'sips', 'sip'):
+            (self.root / f'lib/librv_{lib}.so').write_text('rv')
+
+    def run_script(self, **env):
+        r = str(self.root)
+        source = APPLY.read_text()
+        for old, new in (('/usr/share/modgui/mmpbxrvsipdev', r + '/payload'),
+                         ('/rom/usr/lib/mmpbx/libmmpbxrvsipdev.so', r + '/rom/lib/mmpbx/libmmpbxrvsipdev.so'),
+                         ('/usr/lib/mmpbx/libmmpbxrvsipdev.so', r + '/lib/mmpbx/libmmpbxrvsipdev.so'),
+                         ('/usr/lib/libcapn.so.1', r + '/lib/libcapn.so.1'),
+                         ('/usr/lib/$lib.so', r + '/lib/$lib.so'),
+                         ('/etc/config/mmpbxrvsipdev', r + '/etc/config/mmpbxrvsipdev'),
+                         ('/etc/modgui-mmpbxrvsipdev.config', r + '/etc/saved.config'),
+                         ('/etc/init.d/mmpbxd', 'mmpbxd_service')):
+            self.assertIn(old, source)  # the longer rom path goes first
+            source = source.replace(old, new)
+        defaults = dict(SWITCH='1', HEALTH='ok', ARCH='armv7l', KERNEL='4.1.52-rt', MMPBX=MMPBX, FAIL_MV='', FAIL_CP='')
+        defaults.update(env)
+        result = subprocess.run(['sh', '-c', PRELUDE + 'set -- state\n' + source],
+                                env=dict(os.environ, **defaults),
+                                capture_output=True, text=True, timeout=10)
+        return result, result.stdout.splitlines()
+
+    def assert_untouched(self, result, calls):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse([c for c in calls if c.startswith(('cp:', 'mmpbxd:', 'rm:', 'mv:'))])
+        self.assertIn('uci:set modgui.var.mmpbx_sipdev=0', calls)
+        self.assertFalse((self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').exists())
+
+    def test_enable_installs_and_restarts_once(self):
+        result, calls = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').read_text(), 'plugin')
+        self.assertEqual((self.root / 'lib/libcapn.so.1').read_text(), 'capn')
+        self.assertEqual((self.root / 'etc/config/mmpbxrvsipdev').read_text(), 'default')
+        self.assertEqual(calls.count('mmpbxd:restart'), 1)
+        self.assertNotIn('uci:set modgui.var.mmpbx_sipdev=0', calls)
+
+    def test_enable_restores_saved_config(self):
+        (self.root / 'etc/saved.config').write_text('saved')
+        result, _ = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'etc/config/mmpbxrvsipdev').read_text(), 'saved')
+
+    def test_enable_refuses_unsupported_platform(self):
+        for env in (dict(KERNEL='4.1.38'), dict(ARCH='mips')):
+            with self.subTest(env=env):
+                result, calls = self.run_script(**env)
+                self.assert_untouched(result, calls)
+
+    def test_enable_refuses_foreign_libcapn_and_stock_plugin(self):
+        (self.root / 'lib/libcapn.so.1').write_text('other')
+        result, calls = self.run_script()
+        self.assert_untouched(result, calls)
+        self.assertEqual((self.root / 'lib/libcapn.so.1').read_text(), 'other')
+        (self.root / 'lib/libcapn.so.1').unlink()
+        (self.root / 'rom/lib/mmpbx/libmmpbxrvsipdev.so').write_text('stock')
+        result, calls = self.run_script()
+        self.assert_untouched(result, calls)
+
+    def test_failed_health_check_rolls_back(self):
+        result, calls = self.run_script(HEALTH='fail')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls.count('mmpbxd:restart'), 2)
+        self.assertFalse((self.root / 'etc/config/mmpbxrvsipdev').exists())
+        self.assertFalse((self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').exists())
+        self.assertIn('uci:-q delete mmpbx.sip_dev_0', calls)
+        self.assertIn('uci:set modgui.var.mmpbx_sipdev=0', calls)
+
+    def test_disable_removes_config_before_restart(self):
+        (self.root / 'etc/config/mmpbxrvsipdev').write_text('conf')
+        (self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').write_text('plugin')
+        (self.root / 'lib/libcapn.so.1').write_text('capn')
+        result, calls = self.run_script(SWITCH='0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.count('mmpbxd:restart'), 1)
+        restart = calls.index('mmpbxd:restart')
+        move = next(i for i, c in enumerate(calls) if c.startswith('mv:'))
+        plugin_rm = next(i for i, c in enumerate(calls)
+                         if c.startswith('rm:') and 'libmmpbxrvsipdev.so' in c)
+        self.assertLess(move, plugin_rm)
+        self.assertLess(plugin_rm, restart)
+        self.assertLess(calls.index('uci:-q delete mmpbx.sip_dev_1'), restart)
+        self.assertTrue((self.root / 'etc/saved.config').exists())
+        self.assertFalse((self.root / 'lib/libcapn.so.1').exists())
+
+    def test_disable_with_failing_move_keeps_plugin_and_does_not_restart(self):
+        (self.root / 'etc/config/mmpbxrvsipdev').write_text('conf')
+        (self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').write_text('plugin')
+        result, calls = self.run_script(SWITCH='0', FAIL_MV='saved.config')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('mmpbxd:restart', calls)
+        self.assertTrue((self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').exists())
+        self.assertFalse([c for c in calls if c.startswith('rm:')])
+
+    def test_enable_with_failing_copy_leaves_no_config_and_no_restart(self):
+        result, calls = self.run_script(FAIL_CP='libmmpbxrvsipdev.so')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('mmpbxd:restart', calls)
+        self.assertFalse((self.root / 'etc/config/mmpbxrvsipdev').exists())
+        self.assertFalse((self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').exists())
+        self.assertFalse(list((self.root / 'lib/mmpbx').glob('*.new')))
+        self.assertIn('uci:set modgui.var.mmpbx_sipdev=0', calls)
+
+    def test_plugin_is_copied_through_temporary_name(self):
+        _, calls = self.run_script()
+        self.assertTrue(any(c.startswith('mv:') and c.split()[-2].endswith('libmmpbxrvsipdev.so.new')
+                            for c in calls))
+
+    def test_disable_keeps_foreign_libcapn(self):
+        (self.root / 'etc/config/mmpbxrvsipdev').write_text('conf')
+        (self.root / 'lib/libcapn.so.1').write_text('other')
+        result, _ = self.run_script(SWITCH='0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'lib/libcapn.so.1').read_text(), 'other')
+
+    def test_disable_when_not_installed_does_nothing(self):
+        result, calls = self.run_script(SWITCH='0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('mmpbxd:restart', calls)
+
+    def test_remove_refs_keeps_other_devices_and_list_entries(self):
+        (self.root / 'etc/config/mmpbxrvsipdev').write_text('conf')
+        _, calls = self.run_script(SWITCH='0')
+        deleted = {c.split()[-1] for c in calls if c.startswith('uci:-q delete')}
+        self.assertEqual(deleted, {'mmpbx.sip_dev_0', 'mmpbx.sip_dev_1',
+                                   'mmpbx.outgoing_map_sip_dev_0', 'mmpbx.internal_map_1'})
+        self.assertIn('uci:-q del_list mmpbx.incoming_map_1.device=sip_dev_0', calls)
+        self.assertIn('uci:-q del_list mmpbx.incoming_map_1.device=sip_dev_1', calls)
+        self.assertNotIn('uci:-q delete mmpbx.incoming_map_1', calls)
+        self.assertNotIn('uci:-q delete mmpbx.fxs_dev_0', calls)
+
+
+if __name__ == '__main__':
+    unittest.main()
