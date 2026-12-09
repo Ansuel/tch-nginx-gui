@@ -20,6 +20,10 @@ mmpbx.internal_map_1.device='sip_dev_1'
 mmpbx.outgoing_map_fxs_dev_0.device='fxs_dev_0'
 """
 
+SYNC_MMPBX = """mmpbx.sip_profile_0=profile
+mmpbx.fxs_dev_0=device
+"""
+
 PRELUDE = '''
 uci() {
  echo "uci:$*" >&3
@@ -27,6 +31,7 @@ uci() {
  *"get modgui.var.mmpbx_sipdev") echo "$SWITCH" ;;
  *"get mmpbx.state") echo RUNNING ;;
  *"show mmpbx") printf '%s' "$MMPBX" ;;
+ *"show mmpbxrvsipdev") printf '%s' "$SIPDEV" ;;
  esac
 }
 ubus() { echo "ubus:$*" >&3; [ "$HEALTH" = ok ]; }
@@ -54,7 +59,7 @@ class MmpbxSipdevApply(unittest.TestCase):
         for lib in ('b2b', 'sips', 'sip'):
             (self.root / f'lib/librv_{lib}.so').write_text('rv')
 
-    def run_script(self, **env):
+    def run_script(self, action='state', **env):
         r = str(self.root)
         source = APPLY.read_text()
         for old, new in (('/usr/share/modgui/mmpbxrvsipdev', r + '/payload'),
@@ -67,9 +72,9 @@ class MmpbxSipdevApply(unittest.TestCase):
                          ('/etc/init.d/mmpbxd', 'mmpbxd_service')):
             self.assertIn(old, source)  # the longer rom path goes first
             source = source.replace(old, new)
-        defaults = dict(SWITCH='1', HEALTH='ok', ARCH='armv7l', KERNEL='4.1.52-rt', MMPBX=MMPBX, FAIL_MV='', FAIL_CP='')
+        defaults = dict(SWITCH='1', HEALTH='ok', ARCH='armv7l', KERNEL='4.1.52-rt', MMPBX=MMPBX, SIPDEV='', FAIL_MV='', FAIL_CP='')
         defaults.update(env)
-        result = subprocess.run(['sh', '-c', PRELUDE + 'set -- state\n' + source],
+        result = subprocess.run(['sh', '-c', PRELUDE + 'set -- ' + action + '\n' + source],
                                 env=dict(os.environ, **defaults),
                                 capture_output=True, text=True, timeout=10)
         return result, result.stdout.splitlines()
@@ -182,6 +187,65 @@ class MmpbxSipdevApply(unittest.TestCase):
         self.assertIn('uci:-q del_list mmpbx.incoming_map_1.device=sip_dev_1', calls)
         self.assertNotIn('uci:-q delete mmpbx.incoming_map_1', calls)
         self.assertNotIn('uci:-q delete mmpbx.fxs_dev_0', calls)
+
+    def test_sync_adds_device_and_default_outgoing_map(self):
+        result, calls = self.run_script('sync', MMPBX=SYNC_MMPBX, SIPDEV='mmpbxrvsipdev.sip_dev_2=device\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for c in ('uci:set mmpbx.sip_dev_2=device', 'uci:set mmpbx.sip_dev_2.config=mmpbxrvsipdev',
+                  'uci:set mmpbx.outgoing_map_sip_dev_2=outgoing_map',
+                  'uci:set mmpbx.outgoing_map_sip_dev_2.device=sip_dev_2',
+                  'uci:add_list mmpbx.outgoing_map_sip_dev_2.profile=sip_profile_0',
+                  'uci:add_list mmpbx.outgoing_map_sip_dev_2.priority=1'):
+            self.assertIn(c, calls)
+        self.assertLess(calls.index('uci:commit mmpbx'), calls.index('mmpbxd:restart'))
+        self.assertEqual(calls.count('mmpbxd:restart'), 1)
+
+    def test_sync_keeps_existing_outgoing_map(self):
+        mmpbx = SYNC_MMPBX + "mmpbx.my_map=outgoing_map\nmmpbx.my_map.device='sip_dev_2'\n"
+        _, calls = self.run_script('sync', MMPBX=mmpbx, SIPDEV='mmpbxrvsipdev.sip_dev_2=device\n')
+        self.assertFalse([c for c in calls if 'outgoing_map_sip_dev_2' in c])
+
+    def test_sync_without_sip_profile_creates_no_outgoing_map(self):
+        mmpbx = "mmpbx.fxs_dev_0=device\n"
+        result, calls = self.run_script('sync', MMPBX=mmpbx, SIPDEV='mmpbxrvsipdev.sip_dev_2=device\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('uci:set mmpbx.sip_dev_2=device', calls)
+        self.assertFalse([c for c in calls if 'outgoing_map' in c])
+        self.assertTrue([c for c in calls if c.startswith('log:')])
+
+    def test_sync_removes_references_of_deleted_device(self):
+        result, calls = self.run_script('sync', SIPDEV='mmpbxrvsipdev.sip_dev_0=device\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        deleted = {c.split()[-1] for c in calls if c.startswith('uci:-q delete')}
+        self.assertEqual(deleted, {'mmpbx.sip_dev_1', 'mmpbx.internal_map_1'})
+        self.assertIn('uci:-q del_list mmpbx.incoming_map_1.device=sip_dev_1', calls)
+        self.assertNotIn('uci:-q del_list mmpbx.incoming_map_1.device=sip_dev_0', calls)
+        restart = calls.index('mmpbxd:restart')
+        self.assertLess(calls.index('uci:-q delete mmpbx.sip_dev_1'), restart)
+        self.assertLess(calls.index('uci:commit mmpbx'), restart)
+
+    def test_sync_refreshes_stale_plugin(self):
+        (self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').write_text('old')
+        result, calls = self.run_script('sync', MMPBX=SYNC_MMPBX)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').read_text(), 'plugin')
+        self.assertLess(next(i for i, c in enumerate(calls) if c.startswith('cp:')), calls.index('mmpbxd:restart'))
+
+    def test_sync_with_failing_refresh_does_not_restart(self):
+        (self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').write_text('old')
+        result, calls = self.run_script('sync', MMPBX=SYNC_MMPBX, FAIL_CP='libmmpbxrvsipdev.so')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('mmpbxd:restart', calls)
+
+    def test_sync_leaves_current_plugin_alone(self):
+        (self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').write_text('plugin')
+        _, calls = self.run_script('sync', MMPBX=SYNC_MMPBX)
+        self.assertFalse([c for c in calls if c.startswith('cp:')])
+
+    def test_sync_noop_when_disabled(self):
+        result, calls = self.run_script('sync', SWITCH='0', SIPDEV='mmpbxrvsipdev.sip_dev_2=device\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse([c for c in calls if not c.startswith('uci:-q get')])
 
 
 if __name__ == '__main__':

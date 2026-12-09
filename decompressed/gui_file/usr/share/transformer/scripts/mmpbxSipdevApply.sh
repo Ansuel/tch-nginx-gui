@@ -22,21 +22,22 @@ refuse() {
   exit 1
 }
 
-# Delete every sip_dev_N device section, the maps that point only to them, and
-# the sip_dev_N entries in the device lists of the other maps.
+# Delete the device sections named in the arguments (default: every sip_dev_N), the
+# maps that point only to them, and their entries in the device lists of the other maps.
 remove_sipdev_refs() {
-  uci -q show mmpbx | awk -v q="'" '
+  uci -q show mmpbx | awk -v q="'" -v names=" $* " '
+    function mine(n) { return names == "  " ? n ~ /^sip_dev_[0-9]$/ : index(names, " " n " ") > 0 }
     function flush(   i, n, all, any) {
       if (sec == "") return
       n = split(devs, d, " "); all = (n > 0); any = 0
-      for (i = 1; i <= n; i++) if (d[i] ~ /^sip_dev_[0-9]$/) any = 1; else all = 0
+      for (i = 1; i <= n; i++) if (mine(d[i])) any = 1; else all = 0
       if (any && all) print "delete mmpbx." sec
-      else if (any) for (i = 1; i <= n; i++) if (d[i] ~ /^sip_dev_[0-9]$/) print "del_list mmpbx." sec ".device=" d[i]
+      else if (any) for (i = 1; i <= n; i++) if (mine(d[i])) print "del_list mmpbx." sec ".device=" d[i]
       sec = ""; devs = ""
     }
     {
       line = $0; sub(/^mmpbx\./, "", line)
-      if (line ~ /^sip_dev_[0-9]=/) { print "delete mmpbx." substr(line, 1, 9); next }
+      if (line ~ /^sip_dev_[0-9]=/ && mine(substr(line, 1, 9))) { print "delete mmpbx." substr(line, 1, 9); next }
       if (match(line, /\.device=/)) {
         s = substr(line, 1, RSTART - 1); v = substr(line, RSTART + RLENGTH)
         gsub(q, "", v)
@@ -130,12 +131,51 @@ disable() {
   fi
 }
 
+# Mirror the mmpbxrvsipdev devices into mmpbx: add the device and a default outgoing
+# map for each, drop the references of devices that no longer exist, restart once.
+sync_devices() {
+  [ "$(uci -q get modgui.var.mmpbx_sipdev)" = 1 ] || return 0
+  if [ -e "$PLUGIN" ] && [ "$(hash_of "$PLUGIN")" != "$(hash_of "$PAYLOAD/libmmpbxrvsipdev.so")" ]; then
+    install_file "$PAYLOAD/libmmpbxrvsipdev.so" "$PLUGIN" || { log "plugin refresh failed, nothing restarted"; exit 1; }
+  fi
+  wanted=$(uci -q show mmpbxrvsipdev | awk -F'[.=]' '$3 == "device" && NF == 3 { print $2 }')
+  # Facts from mmpbx: "dev X" per sip_dev_N device, "out X" per device in an outgoing
+  # map, "prof P" for the first sip_profile_*.
+  facts=$(uci -q show mmpbx | awk -v q="'" '
+    { i = index($0, "="); key = substr($0, 1, i - 1); val = substr($0, i + 1); sub(/^mmpbx\./, "", key) }
+    key !~ /\./ { type[key] = val; if (val == "profile" && key ~ /^sip_profile_/ && p == "") p = key
+                   if (val == "device" && key ~ /^sip_dev_[0-9]$/) print "dev " key; next }
+    key ~ /\.device$/ { sub(/\.device$/, "", key); gsub(q, "", val); out[key] = val }
+    END { for (s in out) if (type[s] == "outgoing_map") { n = split(out[s], d, " "); for (j = 1; j <= n; j++) print "out " d[j] }
+          if (p != "") print "prof " p }')
+  profile=$(echo "$facts" | sed -n 's/^prof //p')
+  orphans=
+  for dev in $(echo "$facts" | sed -n 's/^dev //p'); do
+    case " $wanted " in *" $dev "*) ;; *) orphans="$orphans $dev" ;; esac
+  done
+  for dev in $wanted; do
+    uci set "mmpbx.$dev=device"
+    uci set "mmpbx.$dev.config=mmpbxrvsipdev"
+    echo "$facts" | grep -qx "out $dev" && continue
+    if [ -z "$profile" ]; then log "no sip_profile_*, no outgoing map for $dev"; continue; fi
+    uci set "mmpbx.outgoing_map_$dev=outgoing_map"
+    uci set "mmpbx.outgoing_map_$dev.device=$dev"
+    uci add_list "mmpbx.outgoing_map_$dev.profile=$profile"
+    uci add_list "mmpbx.outgoing_map_$dev.priority=1"
+  done
+  [ -z "$orphans" ] || remove_sipdev_refs $orphans
+  uci commit mmpbx
+  /etc/init.d/mmpbxd restart
+  log "synced"
+}
+
 case "$1" in
+  sync) sync_devices ;;
   state)
     if [ "$(uci -q get modgui.var.mmpbx_sipdev)" = 1 ]; then enable; else disable; fi
     ;;
   *)
-    echo "usage: $0 state" >&2
+    echo "usage: $0 state|sync" >&2
     exit 2
     ;;
 esac
