@@ -9,6 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 GUI = ROOT / "decompressed/gui_file"
 MAP = GUI / "usr/share/transformer/mappings/uci/mmpbxrvsipdev.map"
 MODAL = GUI / "www/docroot/modals/mmpbx-sipdevice-modal.lp"
+INOUT_MODAL = GUI / "www/docroot/modals/mmpbx-inoutgoingmap-modal.lp"
+INTERNAL_MODAL = GUI / "www/docroot/modals/mmpbx-internalcalls-modal.lp"
+TABS = GUI / "www/snippets/tabs-voice.lp"
 
 SERVER_OPTIONS = (
     "user_friendly_name", "interface", "registrar_port", "tcp_support",
@@ -104,9 +107,39 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
             self.assertIn(fact, source)
         self.assertIn("alert-error", source)
 
+    def test_inout_map_lists_sip_devices(self):
+        source = INOUT_MODAL.read_text()
+        self.assertIn('"mmpbxrvsipdev"', source)
+        # the device sort needs an order for the "sip_dev_N" prefix
+        self.assertIn("s = 3,", source)
+
+    def test_internal_calls_tab_and_paths(self):
+        self.assertIn('{"mmpbx-internalcalls-modal.lp", T"Internal Calls"}', TABS.read_text())
+        source = INTERNAL_MODAL.read_text()
+        for path in ('"uci.mmpbxinternalnet.profile."', '"uci.mmpbx.internal_map_"',
+                     '"uci.mmpbx.incoming_map_"', '"uci.mmpbx.profile."',
+                     'internal_network = "internal_net"'):
+            self.assertIn(path, source)
+        # delete removes the four sections of the profile
+        for section in ('remove("mmpbxinternalnet", "profile", name)', 'remove("mmpbx", "profile", name)',
+                        'remove("mmpbx", "internal_map", "internal_map_" .. name)',
+                        'remove("mmpbx", "incoming_map", "incoming_map_" .. name)'):
+            self.assertIn(section, source)
+        self.assertIn('"internal_profile_" .. free_n', source)
+        self.assertEqual(source.count("proxy.apply()"), 1)
+        for forbidden in ("Home Assistant", "HA "):
+            self.assertNotIn(forbidden, source)
+
+    def test_internal_number_validation(self):
+        source = INTERNAL_MODAL.read_text()
+        self.assertIn('"^[%d%*#]+$"', source)
+        self.assertIn("#value <= 32", source)
+        self.assertIn("used[row.number]", source)
+        self.assertIn("Number must be unique", source)
+
     @unittest.skipUnless(shutil.which("luac"), "luac is not installed")
     def test_lua_sources_parse(self):
-        for source in (MAP, MODAL):
+        for source in (MAP, MODAL, INOUT_MODAL, INTERNAL_MODAL, TABS):
             with self.subTest(source=source.name):
                 subprocess.run(["luac", "-p", source], check=True)
 

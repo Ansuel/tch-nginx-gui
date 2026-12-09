@@ -17,7 +17,7 @@ local concat = table.concat
 local html_escape = require("web.web").html_escape
 
 local devices = {}
-local dev_config = { "mmpbxbrcmfxsdev", "mmpbxbrcmdectdev"}
+local dev_config = { "mmpbxbrcmfxsdev", "mmpbxbrcmdectdev", "mmpbxrvsipdev" }
 
 local function getDeviceFriendlyNames()
     local devpattern = "([^%._@]+_dev_%d+)"
@@ -73,6 +73,7 @@ end
 local order = {
     d = 1,
     f = 2,
+    s = 3,
 }
 
 table.sort(devices, function(a,b)
