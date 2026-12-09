@@ -111,6 +111,7 @@ enable() {
     log "install failed, nothing restarted"
     exit 1
   fi
+  write_refs
   /etc/init.d/mmpbxd restart
   if healthy; then
     log "enabled"
@@ -132,12 +133,8 @@ disable() {
 }
 
 # Mirror the mmpbxrvsipdev devices into mmpbx: add the device and a default outgoing
-# map for each, drop the references of devices that no longer exist, restart once.
-sync_devices() {
-  [ "$(uci -q get modgui.var.mmpbx_sipdev)" = 1 ] || return 0
-  if [ -e "$PLUGIN" ] && [ "$(hash_of "$PLUGIN")" != "$(hash_of "$PAYLOAD/libmmpbxrvsipdev.so")" ]; then
-    install_file "$PAYLOAD/libmmpbxrvsipdev.so" "$PLUGIN" || { log "plugin refresh failed, nothing restarted"; exit 1; }
-  fi
+# map for each, drop the references of devices that no longer exist. No restart.
+write_refs() {
   wanted=$(uci -q show mmpbxrvsipdev | awk -F'[.=]' '$3 == "device" && NF == 3 { print $2 }')
   # Facts from mmpbx: "dev X" per sip_dev_N device, "out X" per device in an outgoing
   # map, "prof P" for the first sip_profile_*.
@@ -165,6 +162,15 @@ sync_devices() {
   done
   [ -z "$orphans" ] || remove_sipdev_refs $orphans
   uci commit mmpbx
+}
+
+# Refresh the plugin if the payload changed, write the references, restart once.
+sync_devices() {
+  [ "$(uci -q get modgui.var.mmpbx_sipdev)" = 1 ] || return 0
+  if [ -e "$PLUGIN" ] && [ "$(hash_of "$PLUGIN")" != "$(hash_of "$PAYLOAD/libmmpbxrvsipdev.so")" ]; then
+    install_file "$PAYLOAD/libmmpbxrvsipdev.so" "$PLUGIN" || { log "plugin refresh failed, nothing restarted"; exit 1; }
+  fi
+  write_refs
   /etc/init.d/mmpbxd restart
   log "synced"
 }

@@ -100,6 +100,18 @@ class MmpbxSipdevApply(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / 'etc/config/mmpbxrvsipdev').read_text(), 'saved')
 
+    def test_enable_writes_references_for_restored_devices(self):
+        (self.root / 'etc/saved.config').write_text('saved')
+        result, calls = self.run_script(MMPBX=SYNC_MMPBX,
+                                        SIPDEV='mmpbxrvsipdev.sip_dev_0=device\nmmpbxrvsipdev.sip_dev_1=device\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for dev in ('sip_dev_0', 'sip_dev_1'):
+            for c in (f'uci:set mmpbx.{dev}=device', f'uci:set mmpbx.outgoing_map_{dev}.device={dev}',
+                      f'uci:add_list mmpbx.outgoing_map_{dev}.profile=sip_profile_0'):
+                self.assertIn(c, calls)
+        self.assertLess(calls.index('uci:commit mmpbx'), calls.index('mmpbxd:restart'))
+        self.assertEqual(calls.count('mmpbxd:restart'), 1)
+
     def test_enable_refuses_unsupported_platform(self):
         for env in (dict(KERNEL='4.1.38'), dict(ARCH='mips')):
             with self.subTest(env=env):
