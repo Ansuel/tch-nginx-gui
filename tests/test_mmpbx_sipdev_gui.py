@@ -130,6 +130,22 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         for forbidden in ("Home Assistant", "HA "):
             self.assertNotIn(forbidden, source)
 
+    def test_internal_calls_web_rule_registered(self):
+        unlock = (GUI / "tmp/web_unlock").read_text()
+        self.assertIn("\tlist rules 'mmpbxinternalcallsmodal'\n", unlock)
+        self.assertIn("config rule 'mmpbxinternalcallsmodal'\n\toption target "
+                      "'/modals/mmpbx-internalcalls-modal.lp'\n\tlist roles 'admin'\n"
+                      "\tlist roles 'engineer'\n", unlock)
+        script = (GUI / "etc/modgui_scripts/04_config.sh").read_text()
+        for line in ("uci set web.mmpbxinternalcallsmodal=rule",
+                     "uci set web.mmpbxinternalcallsmodal.target=/modals/mmpbx-internalcalls-modal.lp",
+                     "uci add_list web.mmpbxinternalcallsmodal.roles=admin",
+                     "uci add_list web.mmpbxinternalcallsmodal.roles=engineer",
+                     "uci add_list web.ruleset_main.rules=mmpbxinternalcallsmodal"):
+            self.assertIn(line, script)
+        # the block runs before the existing web commit
+        self.assertLess(script.index("web.mmpbxinternalcallsmodal=rule"), script.index("uci commit web"))
+
     def test_internal_number_validation(self):
         source = INTERNAL_MODAL.read_text()
         self.assertIn('"^[%d%*#]+$"', source)
