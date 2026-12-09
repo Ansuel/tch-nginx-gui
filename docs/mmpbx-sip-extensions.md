@@ -25,7 +25,7 @@ When you turn the switch on, `mmpbxSipdevApply.sh` checks these again. It also c
 
 Use the switch on the Telephony, SIP Device page (`modgui.var.mmpbx_sipdev`).
 
-- Enable installs the plugin, the stub and a default `/etc/config/mmpbxrvsipdev`, then restarts `mmpbxd`. The script waits up to 60 seconds for the plugin to register and for `mmpbx` to run. If it does not, the script removes the plugin and restarts `mmpbxd` again, so the modem returns to its previous state, and the switch goes back to off.
+- Enable installs the plugin, the stub and a default `/etc/config/mmpbxrvsipdev`, then restarts `mmpbxd`. The script first waits until `mmpbx` leaves the running state, then for up to 160 seconds for the plugin to register and for `mmpbx` to run again. If it does not, the script removes the plugin and restarts `mmpbxd` again, so the modem returns to its previous state, and the switch goes back to off. After a successful check, the script keeps a private copy of the configuration in `/etc/modgui-mmpbxrvsipdev.good`.
 - Disable moves the extension configuration to `/etc/modgui-mmpbxrvsipdev.config`, removes the extensions from the `mmpbx` configuration, removes the plugin, and restarts `mmpbxd`. A later enable restores the saved configuration.
 
 The commit rules start `mmpbxSipdevApply.sh` detached with `start-stop-daemon -S -b`. The transformer stops an action that runs longer than 30 seconds, and a restart with a health check takes longer. The script takes one lock (`/var/lock/mmpbx_sipdev.lock`) for the `state` and `sync` actions, so two actions never run at the same time. A second action waits until the first one ends.
@@ -36,7 +36,7 @@ Warning: every enable, disable and extension change restarts `mmpbxd`. The phone
 
 1. Enable the switch on the SIP Device page.
 2. Add a row in the extension table: user name, URI, name, password and enabled. An empty password field on edit keeps the stored password.
-3. Save. The script adds the extension to `mmpbx` with a default outgoing map and restarts `mmpbxd`.
+3. Save. The script adds the extension to `mmpbx` with a default outgoing map and restarts `mmpbxd`. The script runs the same check as for enable. If the check fails, the script puts the last good configuration back, writes the `mmpbx` references again and restarts `mmpbxd`. If that fails too, or if no good configuration exists, the script rolls back like a failed enable. The extension name is required.
 4. Register the SIP client with the modem LAN address, the registrar port, the user name and the password. The server settings (port, domain, TCP support and keepalives) are on the same page.
 5. On the Incoming Maps table of the In/Out Mapping page, add the extension to the incoming map of a profile if it must ring on incoming calls.
 

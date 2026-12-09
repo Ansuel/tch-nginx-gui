@@ -7,6 +7,7 @@ PLUGIN=/usr/lib/mmpbx/libmmpbxrvsipdev.so
 CAPN=/usr/lib/libcapn.so.1
 CONF=/etc/config/mmpbxrvsipdev
 SAVED=/etc/modgui-mmpbxrvsipdev.config
+GOOD=/etc/modgui-mmpbxrvsipdev.good
 STOCK_PLUGIN=/rom/usr/lib/mmpbx/libmmpbxrvsipdev.so
 
 log() { logger -t mmpbx_sipdev "$*"; }
@@ -78,9 +79,21 @@ install_file() {
 # starts in the background, from holding the lock for as long as it runs.
 restart_mmpbxd() { /etc/init.d/mmpbxd restart 9>&-; }
 
+# Remember the config that just passed the health check; it holds the SIP password.
+keep_good() { (umask 077; install_file "$CONF" "$GOOD"); }
+
+# The published state can still be a stale RUNNING right after a restart call, so wait
+# until it leaves RUNNING (the stop shows within seconds), then until RUNNING is back.
+# 80 x 2 s covers a restart queued behind a failing start: ~95 s, then stop and start (~50 s).
 healthy() {
   i=0
-  while [ "$i" -lt 30 ]; do
+  while [ "$(uci -P /var/state -q get mmpbx.state)" = RUNNING ]; do
+    [ "$i" -lt 15 ] || return 1
+    sleep 2
+    i=$((i + 1))
+  done
+  i=0
+  while [ "$i" -lt 80 ]; do
     if ubus list mmpbxrvsipdev.registrar >/dev/null 2>&1 &&
        [ "$(uci -P /var/state -q get mmpbx.state)" = RUNNING ]; then
       return 0
@@ -89,6 +102,15 @@ healthy() {
     i=$((i + 1))
   done
   return 1
+}
+
+# Remove the plugin and put the modem back to its state without it.
+rollback() {
+  uninstall
+  switch_off
+  restart_mmpbxd
+  log "rolled back: $1"
+  exit 1
 }
 
 check_platform() {
@@ -119,14 +141,11 @@ enable() {
   write_refs
   restart_mmpbxd
   if healthy; then
+    keep_good
     log "enabled"
     return 0
   fi
-  uninstall
-  switch_off
-  restart_mmpbxd
-  log "rolled back: plugin did not register"
-  exit 1
+  rollback "plugin did not register"
 }
 
 disable() {
@@ -169,7 +188,8 @@ write_refs() {
   uci commit mmpbx
 }
 
-# Refresh the plugin if the payload changed, write the references, restart once.
+# Refresh the plugin if the payload changed, write the references, restart and check.
+# A failed check puts the last good config back; if that fails too, roll back like enable.
 sync_devices() {
   [ "$(uci -q get modgui.var.mmpbx_sipdev)" = 1 ] || return 0
   if [ -e "$PLUGIN" ] && [ "$(hash_of "$PLUGIN")" != "$(hash_of "$PAYLOAD/libmmpbxrvsipdev.so")" ]; then
@@ -177,7 +197,20 @@ sync_devices() {
   fi
   write_refs
   restart_mmpbxd
-  log "synced"
+  if healthy; then
+    keep_good
+    log "synced"
+    return 0
+  fi
+  if [ -e "$GOOD" ] && [ "$(hash_of "$GOOD")" != "$(hash_of "$CONF")" ] && install_file "$GOOD" "$CONF"; then
+    write_refs
+    restart_mmpbxd
+    if healthy; then
+      log "sync failed, restored last good config"
+      return 0
+    fi
+  fi
+  rollback "plugin did not register"
 }
 
 # One lock for both actions; the kernel drops it when the process dies.

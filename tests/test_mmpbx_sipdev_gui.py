@@ -87,7 +87,7 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         self.assertTrue(column_names)
         form_fields = set(SERVER_OPTIONS + GLOBAL_OPTIONS + ("mmpbx_sipdev",))
         self.assertEqual(form_fields & set(column_names), set())
-        self.assertIn("ext_name = post_helper.getOptionalValidation", source)
+        self.assertIn("ext_name = post_helper.getValidateStringLengthInRange(1, 63)", source)  # the plugin rejects a device without a name
 
     def test_password_dummy_is_not_stored(self):
         source = MODAL.read_text()

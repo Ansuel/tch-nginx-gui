@@ -29,7 +29,7 @@ uci() {
  echo "uci:$*" >&3
  case "$*" in
  *"get modgui.var.mmpbx_sipdev") echo "$SWITCH" ;;
- *"get mmpbx.state") echo RUNNING ;;
+ *"get mmpbx.state") head -n1 "$STATE_FILE"; [ "$(wc -l <"$STATE_FILE")" -le 1 ] || sed -i 1d "$STATE_FILE" ;;
  *"show mmpbx") printf '%s' "$MMPBX" ;;
  *"show mmpbxrvsipdev") printf '%s' "$SIPDEV" ;;
  esac
@@ -39,7 +39,13 @@ logger() { echo "log:$*" >&3; }
 uname() { case "$1" in -m) echo "$ARCH" ;; -r) echo "$KERNEL" ;; esac; }
 sleep() { :; }
 flock() { echo "flock:$*" >&3; }
-mmpbxd_service() { echo "mmpbxd:$*" >&3; }
+# A restart publishes the next states; HEALTH_SEQ gives the ubus result of each restart in turn.
+mmpbxd_service() {
+ echo "mmpbxd:$*" >&3
+ printf '%s\n' $RESTART_STATES >"$STATE_FILE"
+ set -- $HEALTH_SEQ
+ if [ $# -gt 0 ]; then HEALTH=$1; shift; HEALTH_SEQ="$*"; fi
+}
 rm() { echo "rm:$*" >&3; command rm "$@"; }
 mv() { echo "mv:$*" >&3; case "$*" in *"$FAIL_MV"*) [ -n "$FAIL_MV" ] && return 1 ;; esac; command mv "$@"; }
 cp() { echo "cp:$*" >&3; case "$*" in *"$FAIL_CP"*) [ -n "$FAIL_CP" ] && return 1 ;; esac; command cp "$@"; }
@@ -70,11 +76,14 @@ class MmpbxSipdevApply(unittest.TestCase):
                          ('/usr/lib/$lib.so', r + '/lib/$lib.so'),
                          ('/etc/config/mmpbxrvsipdev', r + '/etc/config/mmpbxrvsipdev'),
                          ('/etc/modgui-mmpbxrvsipdev.config', r + '/etc/saved.config'),
+                         ('/etc/modgui-mmpbxrvsipdev.good', r + '/etc/good.config'),
                          ('/var/lock/mmpbx_sipdev.lock', r + '/lock'),
                          ('/etc/init.d/mmpbxd', 'mmpbxd_service')):
             self.assertIn(old, source)  # the longer rom path goes first
             source = source.replace(old, new)
-        defaults = dict(SWITCH='1', HEALTH='ok', ARCH='armv7l', KERNEL='4.1.52-rt', MMPBX=MMPBX, SIPDEV='', FAIL_MV='', FAIL_CP='')
+        defaults = dict(SWITCH='1', HEALTH='ok', ARCH='armv7l', KERNEL='4.1.52-rt', MMPBX=MMPBX, SIPDEV='', FAIL_MV='', FAIL_CP='',
+                        RESTART_STATES='STOPPING RUNNING', HEALTH_SEQ='', STATE_FILE=r + '/state')
+        Path(defaults['STATE_FILE']).write_text('RUNNING\n')  # stale state before the restart
         defaults.update(env)
         result = subprocess.run(['sh', '-c', PRELUDE + 'set -- ' + action + '\n' + source],
                                 env=dict(os.environ, **defaults),
@@ -126,6 +135,35 @@ class MmpbxSipdevApply(unittest.TestCase):
         result, calls = self.run_script('bogus')
         self.assertEqual(result.returncode, 2)
         self.assertNotIn('flock:9', calls)
+
+    def good(self):
+        return self.root / 'etc/good.config'
+
+    def test_enable_success_keeps_good_config_private(self):
+        result, _ = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.good().read_text(), 'default')
+        self.assertEqual(self.good().stat().st_mode & 0o777, 0o600)
+
+    def test_failed_enable_keeps_no_good_config(self):
+        self.run_script(HEALTH='fail')
+        self.assertFalse(self.good().exists())
+
+    def test_health_ignores_stale_running(self):
+        result, calls = self.run_script(RESTART_STATES='RUNNING RUNNING STOPPING STARTING RUNNING')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.count('uci:-P /var/state -q get mmpbx.state'), 5)
+
+    def test_health_fails_when_state_never_leaves_running(self):
+        result, calls = self.run_script(RESTART_STATES='RUNNING')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('log:-t mmpbx_sipdev rolled back: plugin did not register', calls)
+
+    def test_health_fails_when_running_never_returns(self):
+        result, calls = self.run_script(RESTART_STATES='STOPPING STARTING')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls.count('mmpbxd:restart'), 2)
+        self.assertNotIn('ubus:list mmpbxrvsipdev.registrar', calls[:calls.index('mmpbxd:restart') + 1])
 
     def test_enable_refuses_unsupported_platform(self):
         for env in (dict(KERNEL='4.1.38'), dict(ARCH='mips')):
@@ -267,7 +305,55 @@ class MmpbxSipdevApply(unittest.TestCase):
     def test_sync_leaves_current_plugin_alone(self):
         (self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').write_text('plugin')
         _, calls = self.run_script('sync', MMPBX=SYNC_MMPBX)
-        self.assertFalse([c for c in calls if c.startswith('cp:')])
+        self.assertFalse([c for c in calls if c.startswith('cp:') and 'libmmpbxrvsipdev.so' in c])
+
+    def sync_with_good(self, good, conf='bad', **env):
+        (self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').write_text('plugin')
+        (self.root / 'etc/config/mmpbxrvsipdev').write_text(conf)
+        if good is not None:
+            self.good().write_text(good)
+        return self.run_script('sync', MMPBX=SYNC_MMPBX, **env)
+
+    def test_sync_success_writes_good_config(self):
+        result, calls = self.sync_with_good(None, conf='new')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.good().read_text(), 'new')
+        self.assertEqual(self.good().stat().st_mode & 0o777, 0o600)
+        self.assertIn('log:-t mmpbx_sipdev synced', calls)
+
+    def test_sync_failure_restores_last_good_config(self):
+        result, calls = self.sync_with_good('good', HEALTH_SEQ='fail ok',
+                                            SIPDEV='mmpbxrvsipdev.sip_dev_0=device\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'etc/config/mmpbxrvsipdev').read_text(), 'good')
+        self.assertEqual(self.good().read_text(), 'good')
+        self.assertEqual(calls.count('mmpbxd:restart'), 2)
+        self.assertEqual(calls.count('uci:commit mmpbx'), 2)  # refs follow the restored devices
+        self.assertIn('log:-t mmpbx_sipdev sync failed, restored last good config', calls)
+        self.assertNotIn('uci:set modgui.var.mmpbx_sipdev=0', calls)
+
+    def test_sync_failure_without_good_config_rolls_back(self):
+        result, calls = self.sync_with_good(None, HEALTH='fail')
+        self.assertEqual(result.returncode, 1)
+        self.assert_rolled_back(calls)
+
+    def test_sync_failure_with_unchanged_good_config_rolls_back(self):
+        result, calls = self.sync_with_good('bad', HEALTH='fail')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(calls.count('mmpbxd:restart'), 2)
+        self.assert_rolled_back(calls)
+
+    def test_sync_second_failure_rolls_back(self):
+        result, calls = self.sync_with_good('good', HEALTH='fail')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(calls.count('mmpbxd:restart'), 3)
+        self.assert_rolled_back(calls)
+
+    def assert_rolled_back(self, calls):
+        self.assertFalse((self.root / 'etc/config/mmpbxrvsipdev').exists())
+        self.assertFalse((self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').exists())
+        self.assertIn('uci:set modgui.var.mmpbx_sipdev=0', calls)
+        self.assertEqual(calls[-1], 'log:-t mmpbx_sipdev rolled back: plugin did not register')
 
     def test_sync_noop_when_disabled(self):
         result, calls = self.run_script('sync', SWITCH='0', SIPDEV='mmpbxrvsipdev.sip_dev_2=device\n')

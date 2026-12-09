@@ -251,7 +251,7 @@ local sipdev_options = {
 local sipdev_valid = {
   user_name = validate_user_name,
   uri = validate_uri,
-  ext_name = post_helper.getOptionalValidation(post_helper.getValidateStringLengthInRange(1, 63)),
+  ext_name = post_helper.getValidateStringLengthInRange(1, 63),
   password = validate_password,
   enabled = post_helper.validateBoolean,
 }
