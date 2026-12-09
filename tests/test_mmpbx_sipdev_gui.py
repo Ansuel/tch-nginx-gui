@@ -68,7 +68,9 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
                      "addNamedObject = true", "maxEntries = max_devices", "max_devices = 10"):
             self.assertIn(flag, source)
         self.assertIn('sipdev_path = "uci.mmpbxrvsipdev.device."', source)
-        self.assertIn("basepath = sipdev_path", source)
+        self.assertIn('sipdev_table_path = sipdev_path .. "@."', source)
+        self.assertIn("basepath = sipdev_table_path", source)
+        self.assertIn("loadTableData(sipdev_table_path", source)
         self.assertIn('"sip_dev_" .. i', source)
         self.assertIn("for i = 0, max_devices - 1 do", source)
 

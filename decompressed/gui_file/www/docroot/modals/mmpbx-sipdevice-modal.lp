@@ -11,6 +11,8 @@ local message_helper = require("web.uimessage_helper")
 local html_escape = require("web.web").html_escape
 
 local sipdev_path = "uci.mmpbxrvsipdev.device."
+-- table paths of named sections end in ".@.": content_helper builds "@<name>" paths only then
+local sipdev_table_path = sipdev_path .. "@."
 local max_devices = 10
 
 local function read_first_line(path)
@@ -236,7 +238,7 @@ local user_name_column = 1
 
 local sipdev_options = {
   tableid = "sipdev",
-  basepath = sipdev_path,
+  basepath = sipdev_table_path,
   canAdd = true,
   canEdit = true,
   canDelete = true,
@@ -259,7 +261,7 @@ if sipdev_enabled and not switch_changed then
   sipdev_data, sipdev_helpmsg = post_helper.handleTableQuery(sipdev_columns, sipdev_options, nil, nil, sipdev_valid)
 elseif sipdev_enabled then
   -- same request that changed the switch: show the stored table, write nothing
-  sipdev_data = content_helper.loadTableData(sipdev_path, sipdev_columns, nil, nil)
+  sipdev_data = content_helper.loadTableData(sipdev_table_path, sipdev_columns, nil, nil)
 end
 
 -- Status columns are added after the table handler: they are not UCI parameters.
