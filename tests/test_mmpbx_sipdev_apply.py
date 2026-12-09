@@ -38,6 +38,7 @@ ubus() { echo "ubus:$*" >&3; [ "$HEALTH" = ok ]; }
 logger() { echo "log:$*" >&3; }
 uname() { case "$1" in -m) echo "$ARCH" ;; -r) echo "$KERNEL" ;; esac; }
 sleep() { :; }
+flock() { echo "flock:$*" >&3; }
 mmpbxd_service() { echo "mmpbxd:$*" >&3; }
 rm() { echo "rm:$*" >&3; command rm "$@"; }
 mv() { echo "mv:$*" >&3; case "$*" in *"$FAIL_MV"*) [ -n "$FAIL_MV" ] && return 1 ;; esac; command mv "$@"; }
@@ -69,6 +70,7 @@ class MmpbxSipdevApply(unittest.TestCase):
                          ('/usr/lib/$lib.so', r + '/lib/$lib.so'),
                          ('/etc/config/mmpbxrvsipdev', r + '/etc/config/mmpbxrvsipdev'),
                          ('/etc/modgui-mmpbxrvsipdev.config', r + '/etc/saved.config'),
+                         ('/var/lock/mmpbx_sipdev.lock', r + '/lock'),
                          ('/etc/init.d/mmpbxd', 'mmpbxd_service')):
             self.assertIn(old, source)  # the longer rom path goes first
             source = source.replace(old, new)
@@ -111,6 +113,19 @@ class MmpbxSipdevApply(unittest.TestCase):
                 self.assertIn(c, calls)
         self.assertLess(calls.index('uci:commit mmpbx'), calls.index('mmpbxd:restart'))
         self.assertEqual(calls.count('mmpbxd:restart'), 1)
+
+    def test_actions_take_the_lock_before_any_work(self):
+        for action, extra in (('state', {}), ('sync', dict(MMPBX=SYNC_MMPBX))):
+            with self.subTest(action=action):
+                result, calls = self.run_script(action, **extra)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls[0], 'flock:9')
+                self.assertEqual(calls.count('flock:9'), 1)
+
+    def test_usage_error_takes_no_lock(self):
+        result, calls = self.run_script('bogus')
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn('flock:9', calls)
 
     def test_enable_refuses_unsupported_platform(self):
         for env in (dict(KERNEL='4.1.38'), dict(ARCH='mips')):
@@ -257,16 +272,26 @@ class MmpbxSipdevApply(unittest.TestCase):
     def test_sync_noop_when_disabled(self):
         result, calls = self.run_script('sync', SWITCH='0', SIPDEV='mmpbxrvsipdev.sip_dev_2=device\n')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse([c for c in calls if not c.startswith('uci:-q get')])
+        self.assertFalse([c for c in calls if not c.startswith(('uci:-q get', 'flock'))])
 
 class CommitApplyRuleTest(unittest.TestCase):
-    RULES = APPLY.parents[1] / 'commitapply/uci_modgui.ca'
+
+    SCRIPT = '/usr/share/transformer/scripts/mmpbxSipdevApply.sh'
+    CA = APPLY.parents[1] / 'commitapply'
+
+    def rule(self, name, tail):
+        return next(l for l in (self.CA / name).read_text().splitlines()
+                    if l.endswith(f'-- {tail}')).split(' ', 1)
+
+    def test_rules_start_the_actions_detached(self):
+        # lasync kills the process group after 30 s; a detached script survives that
+        detached = f'start-stop-daemon -S -b -x {self.SCRIPT} -- '
+        self.assertEqual(self.rule('uci_modgui.ca', 'state')[1], detached + 'state')
+        self.assertEqual(self.rule('uci_mmpbx.ca', 'sync'), [r'^mmpbxrvsipdev%.', detached + 'sync'])
 
     def test_rule_matches_path_reported_by_transformer(self):
         # transformer reports config.type.section.option, so the type is part of the path
-        pattern, command = next(l for l in self.RULES.read_text().splitlines()
-                                if l.endswith('mmpbxSipdevApply.sh state')).split(' ', 1)
-        self.assertEqual(command, '/usr/share/transformer/scripts/mmpbxSipdevApply.sh state')
+        pattern, _ = self.rule('uci_modgui.ca', 'state')
         code = ('print(("modgui.var.var.mmpbx_sipdev"):match(arg[1]) ~= nil, '
                 '("modgui.var.var.mmpbx_sipdev_x"):match(arg[1]) ~= nil)')
         result = subprocess.run(['lua', '-', pattern], input=code, text=True, capture_output=True)

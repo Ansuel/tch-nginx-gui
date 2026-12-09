@@ -28,6 +28,8 @@ Use the switch on the Telephony, SIP Device page (`modgui.var.mmpbx_sipdev`).
 - Enable installs the plugin, the stub and a default `/etc/config/mmpbxrvsipdev`, then restarts `mmpbxd`. The script waits up to 60 seconds for the plugin to register and for `mmpbx` to run. If it does not, the script removes the plugin and restarts `mmpbxd` again, so the modem returns to its previous state, and the switch goes back to off.
 - Disable moves the extension configuration to `/etc/modgui-mmpbxrvsipdev.config`, removes the extensions from the `mmpbx` configuration, removes the plugin, and restarts `mmpbxd`. A later enable restores the saved configuration.
 
+The commit rules start `mmpbxSipdevApply.sh` detached with `start-stop-daemon -S -b`. The transformer stops an action that runs longer than 30 seconds, and a restart with a health check takes longer. The script takes one lock (`/var/lock/mmpbx_sipdev.lock`) for the `state` and `sync` actions, so two actions never run at the same time. A second action waits until the first one ends.
+
 Warning: every enable, disable and extension change restarts `mmpbxd`. The phone line can be down for up to 3 minutes. Do not change extensions during a call.
 
 ## Add an extension

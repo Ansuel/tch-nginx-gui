@@ -1,5 +1,6 @@
 #!/bin/sh
 # Enable or disable the mmpbx SIP extensions plugin (modgui.var.mmpbx_sipdev).
+# commitapply starts the actions detached (start-stop-daemon -b): lasync kills the process group after 30 s.
 
 PAYLOAD=/usr/share/modgui/mmpbxrvsipdev
 PLUGIN=/usr/lib/mmpbx/libmmpbxrvsipdev.so
@@ -73,6 +74,10 @@ install_file() {
   return 1
 }
 
+# Called with the lock held (fd 9). Closing fd 9 keeps mmpbxd, which the init script
+# starts in the background, from holding the lock for as long as it runs.
+restart_mmpbxd() { /etc/init.d/mmpbxd restart 9>&-; }
+
 healthy() {
   i=0
   while [ "$i" -lt 30 ]; do
@@ -112,14 +117,14 @@ enable() {
     exit 1
   fi
   write_refs
-  /etc/init.d/mmpbxd restart
+  restart_mmpbxd
   if healthy; then
     log "enabled"
     return 0
   fi
   uninstall
   switch_off
-  /etc/init.d/mmpbxd restart
+  restart_mmpbxd
   log "rolled back: plugin did not register"
   exit 1
 }
@@ -127,7 +132,7 @@ enable() {
 disable() {
   if [ -e "$CONF" ] || [ -e "$PLUGIN" ]; then
     uninstall || { log "disable failed: cannot move the config aside"; exit 1; }
-    /etc/init.d/mmpbxd restart
+    restart_mmpbxd
     log "disabled"
   fi
 }
@@ -171,9 +176,14 @@ sync_devices() {
     install_file "$PAYLOAD/libmmpbxrvsipdev.so" "$PLUGIN" || { log "plugin refresh failed, nothing restarted"; exit 1; }
   fi
   write_refs
-  /etc/init.d/mmpbxd restart
+  restart_mmpbxd
   log "synced"
 }
+
+# One lock for both actions; the kernel drops it when the process dies.
+case "$1" in
+  sync|state) exec 9>/var/lock/mmpbx_sipdev.lock; flock 9 ;;
+esac
 
 case "$1" in
   sync) sync_devices ;;
