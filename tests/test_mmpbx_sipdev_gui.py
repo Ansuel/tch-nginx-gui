@@ -23,6 +23,68 @@ SERVER_OPTIONS = (
 GLOBAL_OPTIONS = ("trace_level", "radvision_trace_level")
 
 
+INTERNAL_HARNESS = r"""
+-- Tainted values are userdata in ngx: modelled as tables that fail as plain
+-- table keys, in table.concat and in string methods. string.untaint unwraps them.
+local TAINT = {}
+local function tainted(s) return setmetatable({ s = s }, TAINT) end
+function string.istainted(v) return getmetatable(v) == TAINT end
+function string.untaint(v) return v.s end
+
+POSTED = POSTED_FN(tainted)
+local calls = {}
+local fxs = { "fxs_dev_0", "fxs_dev_1" }
+local data = {}
+local function entry(path, param, value) return { path = path, param = param, value = tainted(value) } end
+for i, name in ipairs(fxs) do
+  data["uci.mmpbxbrcmfxsdev.device."] = data["uci.mmpbxbrcmfxsdev.device."] or {}
+  table.insert(data["uci.mmpbxbrcmfxsdev.device."],
+    entry("uci.mmpbxbrcmfxsdev.device.@" .. name .. ".user_friendly_name", "user_friendly_name", "Phone " .. i))
+end
+local profiles = { internal_profile_0 = { "100", { "fxs_dev_0", "fxs_dev_1" }, "fxs_dev_0" },
+                   internal_profile_1 = { "101", { "fxs_dev_0" }, "fxs_dev_1" } }
+local order = { "internal_profile_0", "internal_profile_1" }
+local pn = {}
+for _, name in ipairs(order) do
+  local number, ring, from = profiles[name][1], profiles[name][2], profiles[name][3]
+  pn[#pn + 1] = { path = "uci.mmpbxinternalnet.profile.@" .. name .. "." }
+  data["uci.mmpbxinternalnet.profile.@" .. name .. ".number"] = { entry("p", "number", number) }
+  data["uci.mmpbxinternalnet.profile.@" .. name .. ".enabled"] = { entry("p", "enabled", "1") }
+  data["uci.mmpbx.internal_map.@internal_map_" .. name .. ".device"] = { entry("p", "device", from) }
+  local list = {}
+  for _, dev in ipairs(ring) do list[#list + 1] = entry("p", "value", dev) end
+  data["uci.mmpbx.incoming_map.@incoming_map_" .. name .. ".device."] = list
+end
+
+package.loaded["datamodel"] = {
+  get = function(path) return data[path] end,
+  getPN = function() return pn end,
+  set = function(...) calls[#calls + 1] = "set" end,
+  add = function(...) calls[#calls + 1] = "add" end,
+  del = function(...) calls[#calls + 1] = "del" end,
+  apply = function() calls[#calls + 1] = "apply" end,
+}
+local out = {}
+package.loaded["web.ui_helper"] = {
+  createHeader = function() return "" end, createFooter = function() return "" end,
+  createMessages = function() return "" end, createAlertBlock = function(m) return "ALERT:" .. m end,
+}
+package.loaded["web.uimessage_helper"] = { popMessages = function() return {} end }
+package.loaded["web.web"] = { html_escape = function(s) if string.istainted(s) then s = s.s end return (tostring(s):gsub("&", "&amp;")) end }
+package.loaded["web.lp"] = { setpath = function() end, include = function() end }
+gettext = { textdomain = function() end }
+function T(s) return s end
+ngx = {
+  var = { request_method = POSTED and "POST" or "GET", uri = "/modals/x.lp", args = "" },
+  req = { get_post_args = function() return POSTED end },
+  print = function(s) out[#out + 1] = s end,
+}
+assert(loadfile(PAGE))()
+print(table.concat(out))
+print("CALLS:" .. table.concat(calls, ","))
+"""
+
+
 class MmpbxSipdevGuiTests(unittest.TestCase):
     def test_map_exposes_all_plugin_options(self):
         source = MAP.read_text()
@@ -156,6 +218,36 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         self.assertIn("#value <= 32", source)
         self.assertIn("used[row.number]", source)
         self.assertIn("Number must be unique", source)
+
+    def test_device_names_are_untainted_before_use_as_keys(self):
+        source = MODAL.read_text()
+        self.assertIn("string.untaint(entry.path)", source)
+
+    def run_internal_page(self, posted_lua):
+        # posted_lua: Lua body of a function(tainted) returning the post args, or "nil" for a GET
+        script = f"PAGE = {str(INTERNAL_MODAL)!r}\nPOSTED_FN = function(tainted) {posted_lua} end\n" + INTERNAL_HARNESS
+        result = subprocess.run(["lua", "-"], input=script, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_render_checks_tainted_ring_devices(self):
+        html = self.run_internal_page("return nil")
+        for name in ("ring_0_fxs_dev_0", "ring_0_fxs_dev_1", "ring_1_fxs_dev_0"):
+            self.assertIn(f'name="{name}" value="1" checked', html)
+        self.assertNotIn('name="ring_1_fxs_dev_1" value="1" checked', html)
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_unchanged_save_writes_nothing(self):
+        out = self.run_internal_page("""
+            local t = tainted
+            return { action = "SAVE", new_number = t(""),
+              number_0 = t("100"), enabled_0 = t("1"), from_0 = t("fxs_dev_0"),
+              ring_0_fxs_dev_0 = t("1"), ring_0_fxs_dev_1 = t("1"),
+              number_1 = t("101"), enabled_1 = t("1"), from_1 = t("fxs_dev_1"),
+              ring_1_fxs_dev_0 = t("1") }""")
+        self.assertIn("ALERT:Saved.", out)
+        self.assertTrue(out.rstrip().endswith("CALLS:apply"), out[-200:])
 
     @unittest.skipUnless(shutil.which("luac"), "luac is not installed")
     def test_lua_sources_parse(self):

@@ -12,16 +12,25 @@ local profile_path = "uci.mmpbxinternalnet.profile."
 local internal_network = "internal_net"
 local dev_config = { "mmpbxbrcmfxsdev", "mmpbxbrcmdectdev", "mmpbxrvsipdev" }
 
+-- Datamodel and post values are tainted userdata in ngx: they do not work as table
+-- keys or in table.concat. Untaint them where they enter the page.
+local function plain(value)
+  if string.istainted(value) then
+    return string.untaint(value)
+  end
+  return value
+end
+
 local function get_value(path)
   local result = proxy.get(path)
-  return result and result[1] and result[1].value or ""
+  return result and result[1] and plain(result[1].value) or ""
 end
 
 local function get_list(path)
   local values = {}
   for _, entry in ipairs(proxy.get(path) or {}) do
     if entry.param == "value" then
-      values[#values + 1] = entry.value
+      values[#values + 1] = plain(entry.value)
     end
   end
   return values
@@ -32,10 +41,10 @@ local devices, device_known = {}, {}
 for _, config in ipairs(dev_config) do
   for _, entry in ipairs(proxy.get("uci." .. config .. ".device.") or {}) do
     if entry.param == "user_friendly_name" then
-      local name = entry.path:match("([^%._@]+_dev_%d+)")
+      local name = plain(entry.path):match("([^%._@]+_dev_%d+)")
       if name and not device_known[name] then
         device_known[name] = true
-        devices[#devices + 1] = { name, entry.value }
+        devices[#devices + 1] = { name, plain(entry.value) }
       end
     end
   end
@@ -45,7 +54,7 @@ table.sort(devices, function(a, b) return a[1] < b[1] end)
 local function profile_names()
   local names = {}
   for _, entry in ipairs(proxy.getPN(profile_path, true) or {}) do
-    local name = entry.path:match("%.@?([^%.]+)%.$")
+    local name = plain(entry.path):match("%.@?([^%.]+)%.$")
     if name and name:match("^internal_profile_%d+$") then
       names[#names + 1] = name
     end
@@ -102,12 +111,16 @@ local function save(posted)
     free_n = free_n + 1
   end
 
+  local function post(field)
+    return plain(posted[field])
+  end
+
   local function read_row(key, current)
-    local row = { number = posted["number_" .. key] or "", ring = {} }
-    row.enabled = posted["enabled_" .. key] == "1"
-    row.from = posted["from_" .. key] or ""
+    local row = { number = post("number_" .. key) or "", ring = {} }
+    row.enabled = post("enabled_" .. key) == "1"
+    row.from = post("from_" .. key) or ""
     for _, dev in ipairs(devices) do
-      if posted["ring_" .. key .. "_" .. dev[1]] == "1" then
+      if post("ring_" .. key .. "_" .. dev[1]) == "1" then
         row.ring[#row.ring + 1] = dev[1]
       end
     end
@@ -126,14 +139,14 @@ local function save(posted)
   local rows, deleted = {}, {}
   for _, name in ipairs(names) do
     local key = name:match("%d+$")
-    if posted["delete_" .. key] == "1" then
+    if post("delete_" .. key) == "1" then
       deleted[#deleted + 1] = name
     else
       rows[#rows + 1] = { name = name, row = read_row(key), current = read_profile(name) }
     end
   end
   local new_row
-  if (posted.new_number or "") ~= "" then
+  if (post("new_number") or "") ~= "" then
     new_row = read_row("new")
     new_row.name = "internal_profile_" .. free_n
   end

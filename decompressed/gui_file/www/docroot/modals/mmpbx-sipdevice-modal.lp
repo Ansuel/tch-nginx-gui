@@ -141,10 +141,12 @@ local device_names = {}
 local device_users = {}
 if sipdev_enabled then
   for _, entry in ipairs(proxy.getPN(sipdev_path, true) or {}) do
-    local name = entry.path:match("%.@?([^%.]+)%.$")
+    -- tainted values do not match plain table keys: untaint the path before using the name as a key
+    local path = string.istainted(entry.path) and string.untaint(entry.path) or entry.path
+    local name = path:match("%.@?([^%.]+)%.$")
     if name then
       device_names[#device_names + 1] = name
-      local user = proxy.get(entry.path .. "user_name")
+      local user = proxy.get(path .. "user_name")
       device_users[name] = user and user[1] and user[1].value or ""
     end
   end
