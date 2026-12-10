@@ -42,7 +42,7 @@ Warning: every enable, disable and extension change restarts `mmpbxd`. The phone
 4. Register the SIP client with the modem LAN address, the registrar port, the user name and the password. The server settings (port, domain, TCP support and keepalives) are on the same page.
 5. On the Incoming Maps table of the In/Out Mapping page, add the extension to the incoming map of a profile if it must ring on incoming calls.
 
-The Internal Calls tab sets the numbers that ring or call devices inside the modem, including SIP extensions. The tab lists the internal profiles that `mmpbx` knows. It adds a profile but does not delete one: disable the profile and clear its rings instead. "Calls from" empty means the profile has no internal map.
+The Internal Calls tab sets the numbers that ring or call devices inside the modem, including SIP extensions. The tab lists the internal profiles that `mmpbx` knows. It adds a profile but does not delete one: disable the profile and clear its rings instead. "Calls from" empty means the profile has no internal map. A new number gets an incoming map (empty when no ring is ticked) and the same services as a reference profile: the lowest listed profile that has an internal map. The page adds it to the multi-profile service lists that hold the reference profile (for example CLIP, CLIR and HOLD). Per-profile services, such as DND, are not copied.
 
 ## Limits
 

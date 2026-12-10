@@ -60,12 +60,32 @@ for _, name in ipairs(order) do
   data["uci.mmpbx.incoming_map.@incoming_map_" .. name .. ".device."] = list
 end
 
+-- mmpbx services: a multi-profile list, a list without internal profiles, a single-profile list.
+local services = {
+  service_clip = { "sip_profile_0", "internal_profile_0", "internal_profile_1" },
+  service_hold_internal_profile = { "internal_profile_0", "internal_profile_1", "builtin_internal_profile" },
+  service_hold = { "sip_profile_0" },
+  service_only_zero = { "internal_profile_0", "sip_profile_1" },
+  service_dnd_internal_profile_1 = { "internal_profile_1" },
+}
+local service_pn = {}
+for name, list in pairs(services) do
+  service_pn[#service_pn + 1] = { path = "uci.mmpbx.service.@" .. name .. "." }
+  local items = {}
+  for _, p in ipairs(list) do items[#items + 1] = entry("p", "value", p) end
+  data["uci.mmpbx.service.@" .. name .. ".profile."] = items
+end
+
 -- SETUP
 
 -- A write fails when FAIL occurs in its path. add() returns the section name, or an index for a list.
 package.loaded["datamodel"] = {
   get = function(path) return data[path] end,
-  getPN = function(path) if path == "uci.mmpbx.profile." then return mmpbx_pn end return pn end,
+  getPN = function(path)
+    if path == "uci.mmpbx.profile." then return mmpbx_pn end
+    if path == "uci.mmpbx.service." then return service_pn end
+    return pn
+  end,
   set = function(path, value)
     calls[#calls + 1] = "set " .. path .. "=" .. tostring(value)
     if FAIL and path:find(FAIL, 1, true) then return nil, "failed" end
@@ -300,6 +320,53 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         # no "Calls from": no internal_map, like the stock profiles without a device
         self.assertFalse([c for c in calls if "internal_map" in c])
         self.assertEqual(calls[-1], "apply")
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_new_row_without_rings_still_gets_an_incoming_map(self):
+        post = self.UNCHANGED_POST.replace('number_new = t("")', 'number_new = t("*55*7")')
+        calls = self.calls_of(self.run_internal_page(post))
+        self.assertIn("add uci.mmpbx.incoming_map.incoming_map_internal_profile_2", calls)
+        self.assertIn("set uci.mmpbx.incoming_map.@incoming_map_internal_profile_2.profile=internal_profile_2", calls)
+        self.assertEqual(calls.count("add uci.mmpbx.incoming_map.incoming_map_internal_profile_2"), 1)
+
+    @staticmethod
+    def service_writes(calls, service):
+        base = f"uci.mmpbx.service.@{service}.profile."
+        return [c for c in calls if base in c]
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_new_profile_joins_the_services_of_the_reference_profile(self):
+        post = self.UNCHANGED_POST.replace('number_new = t("")', 'number_new = t("*55*7")')
+        calls = self.calls_of(self.run_internal_page(post))
+        # reference = internal_profile_0 (lowest with an internal_map): lists that hold it get the new profile
+        for service, kept in (("service_clip", ["sip_profile_0", "internal_profile_0", "internal_profile_1"]),
+                              ("service_hold_internal_profile",
+                               ["internal_profile_0", "internal_profile_1", "builtin_internal_profile"]),
+                              ("service_only_zero", ["internal_profile_0", "sip_profile_1"])):
+            with self.subTest(service=service):
+                writes = self.service_writes(calls, service)
+                self.assertEqual([c.split("=")[-1] for c in writes if c.startswith("set")],
+                                 kept + ["internal_profile_2"])
+        # lists without the reference profile and single-profile lists (per-profile services) stay untouched
+        for service in ("service_hold", "service_dnd_internal_profile_1"):
+            self.assertEqual(self.service_writes(calls, service), [])
+        self.assertEqual(calls[-1], "apply")
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_service_reference_skips_profile_without_internal_map(self):
+        setup = 'data["uci.mmpbx.internal_map.@internal_map_internal_profile_0.profile"] = nil'
+        post = self.UNCHANGED_POST.replace('number_new = t("")', 'number_new = t("*55*7")')
+        calls = self.calls_of(self.run_internal_page(post, setup))
+        # reference = internal_profile_1: service_only_zero lacks it
+        self.assertEqual(self.service_writes(calls, "service_only_zero"), [])
+        self.assertTrue(self.service_writes(calls, "service_clip"))
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_service_list_failure_does_not_apply(self):
+        post = self.UNCHANGED_POST.replace('number_new = t("")', 'number_new = t("*55*7")')
+        out = self.run_internal_page(post, 'FAIL = "uci.mmpbx.service."')
+        self.assertIn("ALERT:Error while saving changes", out)
+        self.assertNotIn("apply", self.calls_of(out))
 
     @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
     def test_internal_calls_profile_unknown_to_mmpbx_is_not_listed(self):

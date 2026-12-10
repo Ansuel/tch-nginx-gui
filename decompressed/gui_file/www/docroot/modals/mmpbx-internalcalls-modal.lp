@@ -149,6 +149,34 @@ local function unlisted(ring)
   return kept
 end
 
+-- A new internal profile gets the services of a reference profile: the lowest listed one
+-- with an internal_map (else the lowest). Stock lists every internal profile in the
+-- multi-profile service sections (CLIP, CLIR, HOLD, ...). Single-profile lists (DND) are per profile.
+local function join_services(names, new_name)
+  local reference = names[1]
+  for _, name in ipairs(names) do
+    if get_value("uci.mmpbx.internal_map.@internal_map_" .. name .. ".profile") ~= "" then
+      reference = name
+      break
+    end
+  end
+  if not reference then
+    return
+  end
+  for _, service in ipairs(section_names("uci.mmpbx.service.")) do
+    local path = "uci.mmpbx.service.@" .. service .. ".profile."
+    local list = get_list(path)
+    local has_reference = false
+    for _, name in ipairs(list) do
+      has_reference = has_reference or name == reference
+    end
+    if #list > 1 and has_reference then
+      list[#list + 1] = new_name
+      set_list(path, list)
+    end
+  end
+end
+
 -- Both configs are written in one save with a single apply: mmpbxinternalnet
 -- first, then mmpbx.
 local function save(posted)
@@ -229,6 +257,8 @@ local function save(posted)
     end
     if not list_equal(cur.ring, ring) then
       set_list(ensure_map("incoming_map", name) .. "device.", ring)
+    elseif cur.new then
+      ensure_map("incoming_map", name)
     end
   end
   for _, item in ipairs(rows) do
@@ -238,7 +268,8 @@ local function save(posted)
     local name = new_row.name
     ok(proxy.add("uci.mmpbx.profile.", name))
     ok(proxy.set("uci.mmpbx.profile.@" .. name .. ".config", "mmpbxinternalnet"))
-    write_maps(name, { from = "", ring = {} }, new_row)
+    write_maps(name, { from = "", ring = {}, new = true }, new_row)
+    join_services(names, name)
   end
   if failed then
     return { T"Error while saving changes" }
