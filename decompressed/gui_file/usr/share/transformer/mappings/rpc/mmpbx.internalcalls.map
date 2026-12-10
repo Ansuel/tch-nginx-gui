@@ -1,0 +1,314 @@
+-----------------------------------
+--- rpc.mmpbx.internalcalls. ------
+-----------------------------------
+-- One write-only parameter carries the whole Internal Calls form, so one proxy.set is one
+-- transformer transaction. The transformer tracks a mapping (and so calls revert) only after its setter
+-- succeeded, so the setter reverts mmpbx and mmpbxinternalnet itself when a write fails.
+-- Payload: rows joined by ";", fields joined by "|":
+--   <profile>|<number>|<enabled 0/1>|<calls from device or empty>|<final ring devices joined by ",">
+-- The ring is the whole list to write: the form adds the devices it cannot show to the ticked ones.
+-- <profile> is an existing internal_profile_N, or "new" for one row that adds a profile.
+local mmpbx_internalcalls = {
+    objectType = {
+      name = "rpc.mmpbx.internalcalls.",
+      access = "readOnly",
+      minEntries = 1,
+      maxEntries = 1,
+      parameters = {
+          save = {
+              access = "readWrite",
+              type = "string",
+          },
+      }
+    }
+}
+
+mmpbx_internalcalls.get = { save = "" }
+
+local uci_helper = mapper("ucihelper")
+local get_from_uci = uci_helper.get_from_uci
+local set_on_uci = uci_helper.set_on_uci
+local delete_on_uci = uci_helper.delete_on_uci
+local foreach_on_uci = uci_helper.foreach_on_uci
+
+local MMPBX, INTERNALNET, INTERNAL_NETWORK = "mmpbx", "mmpbxinternalnet", "internal_net"
+local DEVICE_CONFIGS = { "mmpbxbrcmfxsdev", "mmpbxbrcmdectdev", "mmpbxdectdev", "mmpbxrvsipdev" }
+local transactions = {}
+
+local function fail(message)
+    error("internalcalls: " .. message, 0)
+end
+
+local function read(config, section, option)
+    return get_from_uci({ config = config, sectionname = section, option = option })
+end
+
+local function same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return a == b
+    end
+    if #a ~= #b then
+        return false
+    end
+    for i, v in ipairs(a) do
+        if b[i] ~= v then
+            return false
+        end
+    end
+    return true
+end
+
+-- set_on_uci and delete_on_uci return nothing, even on failure: read the value back.
+-- option nil: value is the section type.
+local function write(config, section, option, value)
+    transactions[config] = true
+    set_on_uci({ config = config, sectionname = section, option = option }, value, commitapply)
+    if not same(read(config, section, option), value) then
+        fail("write failed on " .. config .. "." .. section .. (option and ("." .. option) or ""))
+    end
+end
+
+local function remove(config, section, option)
+    transactions[config] = true
+    delete_on_uci({ config = config, sectionname = section, option = option }, commitapply)
+    if read(config, section, option) ~= "" then
+        fail("delete failed on " .. config .. "." .. section .. (option and ("." .. option) or ""))
+    end
+end
+
+local function write_list(config, section, option, list)
+    if #list > 0 then
+        write(config, section, option, list)
+    elseif read(config, section, option) ~= "" then
+        remove(config, section, option)
+    end
+end
+
+local function section_names(config, section_type)
+    local names = {}
+    foreach_on_uci({ config = config, sectionname = section_type }, function(s)
+        names[#names + 1] = s[".name"]
+    end)
+    return names
+end
+
+local function as_list(value)
+    return type(value) == "table" and value or {}
+end
+
+local function split(text, separator)
+    local parts, start = {}, 1
+    while true do
+        local at = text:find(separator, start, true)
+        if not at then
+            parts[#parts + 1] = text:sub(start)
+            return parts
+        end
+        parts[#parts + 1] = text:sub(start, at - 1)
+        start = at + 1
+    end
+end
+
+local function number_valid(value)
+    return #value >= 1 and #value <= 32 and value:match("^[%d%*#]+$") ~= nil
+end
+
+local function sorted_copy(list)
+    local copy = {}
+    for i, v in ipairs(list) do
+        copy[i] = v
+    end
+    table.sort(copy)
+    return copy
+end
+
+-- Creates the map section of a profile when mmpbx has none. Returns the section name.
+local function ensure_map(kind, profile)
+    local section = kind .. "_" .. profile
+    if read(MMPBX, section, "profile") == "" then
+        write(MMPBX, section, nil, kind)
+        write(MMPBX, section, "profile", profile)
+    end
+    return section
+end
+
+-- A new internal profile joins the multi-entry lists of the services that hold the reference
+-- profile: the lowest profile with an internal_map, else the lowest. Single-entry lists are per profile.
+local function join_services(names, new_name)
+    local reference = names[1]
+    for _, name in ipairs(names) do
+        if read(MMPBX, "internal_map_" .. name, "profile") ~= "" then
+            reference = name
+            break
+        end
+    end
+    if not reference then
+        return
+    end
+    for _, service in ipairs(section_names(MMPBX, "service")) do
+        local list = as_list(read(MMPBX, service, "profile"))
+        local has_reference = false
+        for _, name in ipairs(list) do
+            has_reference = has_reference or name == reference
+        end
+        if #list > 1 and has_reference then
+            list[#list + 1] = new_name
+            write(MMPBX, service, "profile", list)
+        end
+    end
+end
+
+local function apply_save(payload)
+    local known_device = {}
+    for _, config in ipairs(DEVICE_CONFIGS) do
+        for _, name in ipairs(section_names(config, "device")) do
+            known_device[name] = true
+        end
+    end
+
+    -- Internal profiles that mmpbx also knows: one in mmpbxinternalnet alone is not usable.
+    local in_mmpbx, in_internalnet, names = {}, {}, {}
+    for _, name in ipairs(section_names(MMPBX, "profile")) do
+        in_mmpbx[name] = true
+    end
+    for _, name in ipairs(section_names(INTERNALNET, "profile")) do
+        in_internalnet[name] = true
+        if name:match("^internal_profile_%d+$") and in_mmpbx[name] then
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names, function(a, b) return tonumber(a:match("%d+$")) < tonumber(b:match("%d+$")) end)
+    local listed = {}
+    for _, name in ipairs(names) do
+        listed[name] = true
+    end
+
+    local rows, seen, numbers, new_row = {}, {}, {}, nil
+    for _, text in ipairs(split(payload, ";")) do
+        local f = split(text, "|")
+        if #f ~= 5 then
+            fail("malformed row")
+        end
+        local row = { name = f[1], number = f[2], enabled = f[3], from = f[4],
+                      ring = f[5] == "" and {} or split(f[5], ",") }
+        if row.name == "new" then
+            if new_row then
+                fail("more than one new row")
+            end
+            new_row = row
+        elseif not listed[row.name] or seen[row.name] then
+            fail("unknown or repeated profile")
+        end
+        seen[row.name] = true
+        if not number_valid(row.number) then
+            fail("invalid number")
+        end
+        if row.enabled ~= "0" and row.enabled ~= "1" then
+            fail("invalid enabled flag")
+        end
+        if row.from ~= "" and not known_device[row.from] then
+            fail("unknown device")
+        end
+        -- a device the form cannot show stays only when it is already in the ring
+        local current = {}
+        if row.name ~= "new" then
+            for _, dev in ipairs(as_list(read(MMPBX, "incoming_map_" .. row.name, "device"))) do
+                current[dev] = true
+            end
+        end
+        local in_ring = {}
+        for _, dev in ipairs(row.ring) do
+            if not (known_device[dev] or current[dev]) or not dev:match("^[%w_]+$") or in_ring[dev] then
+                fail("unknown or repeated ring device")
+            end
+            in_ring[dev] = true
+        end
+        rows[#rows + 1] = row
+    end
+    -- numbers stay unique across the rows and the profiles the payload leaves alone
+    for _, name in ipairs(names) do
+        if not seen[name] then
+            numbers[read(INTERNALNET, name, "number")] = true
+        end
+    end
+    for _, row in ipairs(rows) do
+        if numbers[row.number] then
+            fail("number not unique")
+        end
+        numbers[row.number] = true
+    end
+
+    local function write_maps(name, cur_from, cur_ring, row)
+        if cur_from ~= row.from then
+            if row.from == "" then
+                remove(MMPBX, "internal_map_" .. name)
+            else
+                write(MMPBX, ensure_map("internal_map", name), "device", row.from)
+            end
+        end
+        if not same(sorted_copy(cur_ring), sorted_copy(row.ring)) then
+            write_list(MMPBX, ensure_map("incoming_map", name), "device", row.ring)
+        elseif row == new_row then
+            ensure_map("incoming_map", name)
+        end
+    end
+
+    for _, row in ipairs(rows) do
+        if row ~= new_row then
+            local name = row.name
+            if read(INTERNALNET, name, "number") ~= row.number then
+                write(INTERNALNET, name, "number", row.number)
+            end
+            if (read(INTERNALNET, name, "enabled") ~= "0") ~= (row.enabled == "1") then
+                write(INTERNALNET, name, "enabled", row.enabled)
+            end
+            write_maps(name, read(MMPBX, "internal_map_" .. name, "device"),
+                       as_list(read(MMPBX, "incoming_map_" .. name, "device")), row)
+        end
+    end
+    if new_row then
+        local free = 0
+        while in_internalnet["internal_profile_" .. free] or in_mmpbx["internal_profile_" .. free] do
+            free = free + 1
+        end
+        local name = "internal_profile_" .. free
+        write(INTERNALNET, name, nil, "profile")
+        write(INTERNALNET, name, "network", INTERNAL_NETWORK)
+        write(INTERNALNET, name, "number", new_row.number)
+        write(INTERNALNET, name, "enabled", new_row.enabled)
+        write(MMPBX, name, nil, "profile")
+        write(MMPBX, name, "config", INTERNALNET)
+        write_maps(name, "", {}, new_row)
+        join_services(names, name)
+    end
+end
+
+mmpbx_internalcalls.set = {
+    save = function(mapping, param, value)
+        local ok, err = pcall(apply_save, value)
+        if not ok then
+            mmpbx_internalcalls.revert()
+            return nil, err
+        end
+    end,
+}
+
+mmpbx_internalcalls.commit = function()
+    local binding = {}
+    for config in pairs(transactions) do
+        binding.config = config
+        uci_helper.commit(binding)
+    end
+    transactions = {}
+end
+
+mmpbx_internalcalls.revert = function()
+    local binding = {}
+    for config in pairs(transactions) do
+        binding.config = config
+        uci_helper.revert(binding)
+    end
+    transactions = {}
+end
+
+register(mmpbx_internalcalls)

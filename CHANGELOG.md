@@ -1,6 +1,7 @@
 
 # Unreleased
 
+- Add SIP extensions for the mmpbx telephony stack: a converted native plugin with enable/disable rollback, a SIP Device page, extension support in the in/out call map and an Internal Calls tab (DGA4132, firmware 19.4)
 - Add a RIP inventory to GUI Settings: every RIP parameter the driver exposes in /proc/rip is displayed
 - Fix firmware upgrades aborting on hidden modoverlay files, and persist the latest upgrade log outside the GUI log rotation path
 - Stop unused factory ISP hotspot/provisioning daemons and align parental filtering and DLNA auxiliary services with GUI settings, including native boot enable/disable and UI reactivation

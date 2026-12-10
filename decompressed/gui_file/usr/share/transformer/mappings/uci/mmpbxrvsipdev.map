@@ -25,12 +25,39 @@ local mmpbxrvsipdev_device = {
 
 mapper("uci_1to1").registerNamedMultiMap(mmpbxrvsipdev_device)
 
--- uci.mmpbxrvsipdev.server
+-- uci.mmpbxrvsipdev.sip_server
 local mmpbxrvsipdev_sipserver = {
     config = config_mmpbxrvsipdev,
     section = "sip_server",
     type = "server",
-    options = { "interface", "push_notification_support" },
+    options = {
+        "user_friendly_name",
+        "interface",
+        "registrar_port",
+        "tcp_support",
+        "registrar_auth",
+        "domain",
+        "x_reason_answered",
+        "media_timeout",
+        "realtime_qos_field",
+        "realtime_qos_value",
+        "sip_qos_field",
+        "sip_qos_value",
+        "tcp_keepalive_time",
+        "tcp_keepalive_intvl",
+        "tcp_keepalive_probes",
+        "push_notification_support",
+    },
 }
 
 mapper("uci_1to1").registerSimpleMap(mmpbxrvsipdev_sipserver)
+
+-- uci.mmpbxrvsipdev.global
+local mmpbxrvsipdev_global = {
+    config = config_mmpbxrvsipdev,
+    section = "global",
+    type = "mmpbxrvsipdev",
+    options = { "trace_level", "radvision_trace_level" },
+}
+
+mapper("uci_1to1").registerSimpleMap(mmpbxrvsipdev_global)

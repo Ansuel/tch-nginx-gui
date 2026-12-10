@@ -32,6 +32,7 @@ if content.mmpbx_state == "1" then
     tinsert(items, {"mmpbx-log-modal.lp", T"Call Log"})
     tinsert(items, {"mmpbx-statistics-modal.lp", T"Quality Log"})
 	tinsert(items, {"mmpbx-sipdevice-modal.lp", T"SIP Device"})
+	tinsert(items, {"mmpbx-internalcalls-modal.lp", T"Internal Calls"})
 	tinsert(items, {"mmpbx-codec-modal.lp", T"Codec"})
 
 end
