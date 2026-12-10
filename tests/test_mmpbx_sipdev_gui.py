@@ -33,7 +33,7 @@ function string.untaint(v) return v.s end
 
 POSTED = POSTED_FN(tainted)
 local calls = {}
-local FAIL, serial = nil, 10
+local FAIL, APPLY_FAIL
 local fxs = { "fxs_dev_0", "fxs_dev_1" }
 local data = {}
 local function entry(path, param, value) return { path = path, param = param, value = tainted(value) } end
@@ -60,46 +60,28 @@ for _, name in ipairs(order) do
   data["uci.mmpbx.incoming_map.@incoming_map_" .. name .. ".device."] = list
 end
 
--- mmpbx services: a multi-profile list, a list without internal profiles, a single-profile list.
-local services = {
-  service_clip = { "sip_profile_0", "internal_profile_0", "internal_profile_1" },
-  service_hold_internal_profile = { "internal_profile_0", "internal_profile_1", "builtin_internal_profile" },
-  service_hold = { "sip_profile_0" },
-  service_only_zero = { "internal_profile_0", "sip_profile_1" },
-  service_dnd_internal_profile_1 = { "internal_profile_1" },
-}
-local service_pn = {}
-for name, list in pairs(services) do
-  service_pn[#service_pn + 1] = { path = "uci.mmpbx.service.@" .. name .. "." }
-  local items = {}
-  for _, p in ipairs(list) do items[#items + 1] = entry("p", "value", p) end
-  data["uci.mmpbx.service.@" .. name .. ".profile."] = items
-end
-
 -- SETUP
 
--- A write fails when FAIL occurs in its path. add() returns the section name, or an index for a list.
+-- proxy.set takes the one table of the Save; add and del are never expected (they fail the page).
+-- FAIL set: the set returns nil and a message. APPLY_FAIL set: apply returns nil.
 package.loaded["datamodel"] = {
   get = function(path) return data[path] end,
   getPN = function(path)
     if path == "uci.mmpbx.profile." then return mmpbx_pn end
-    if path == "uci.mmpbx.service." then return service_pn end
     return pn
   end,
   set = function(path, value)
-    calls[#calls + 1] = "set " .. path .. "=" .. tostring(value)
-    if FAIL and path:find(FAIL, 1, true) then return nil, "failed" end
+    assert(type(path) == "table" and value == nil, "page must send one table")
+    local keys = {}
+    for k, v in pairs(path) do keys[#keys + 1] = k .. "=" .. v end
+    table.sort(keys)
+    calls[#calls + 1] = "set " .. table.concat(keys, "&")
+    if FAIL then return nil, { { errmsg = "failed" } } end
     return true
   end,
-  add = function(path, name)
-    calls[#calls + 1] = "add " .. path .. (name or "")
-    if FAIL and path:find(FAIL, 1, true) then return nil, "failed" end
-    if name then return name end
-    serial = serial + 1
-    return "k" .. serial
-  end,
-  del = function(path) calls[#calls + 1] = "del " .. path return true end,
-  apply = function() calls[#calls + 1] = "apply" end,
+  add = function() error("page must not call add") end,
+  del = function() error("page must not call del") end,
+  apply = function() calls[#calls + 1] = "apply" if APPLY_FAIL then return nil, "failed" end return true end,
 }
 local out = {}
 package.loaded["web.ui_helper"] = {
@@ -115,10 +97,11 @@ ngx = {
   var = { request_method = POSTED and "POST" or "GET", uri = "/modals/x.lp", args = "" },
   req = { get_post_args = function() return POSTED end },
   print = function(s) out[#out + 1] = s end,
+  log = function() end, ERR = 4,
 }
 assert(loadfile(PAGE))()
 print(table.concat(out))
-print("CALLS:" .. table.concat(calls, ";"))
+print("CALLS:" .. table.concat(calls, "\t"))
 """
 
 
@@ -220,13 +203,15 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         self.assertIn('{"mmpbx-internalcalls-modal.lp", T"Internal Calls"}', TABS.read_text())
         source = INTERNAL_MODAL.read_text()
         for path in ('"uci.mmpbxinternalnet.profile."', '"uci.mmpbx.internal_map.@internal_map_"',
-                     '"uci.mmpbx.incoming_map.@incoming_map_"', '"uci.mmpbx.profile."',
-                     'internal_network = "internal_net"'):
+                     '"uci.mmpbx.incoming_map.@incoming_map_"', '"uci.mmpbx.profile."'):
             self.assertIn(path, source)
-        self.assertIn('"internal_profile_" .. free_n', source)
         # transformer addresses named sections as uci.<config>.<type>.@<section>.
         self.assertNotRegex(source, r'uci\.mmpbx\.(incoming|internal)_map_')
         self.assertEqual(source.count("proxy.apply()"), 1)
+        self.assertEqual(source.count("proxy.set("), 1)
+        self.assertNotIn("proxy.add(", source)
+        self.assertNotIn("proxy.del(", source)
+        self.assertIn('"rpc.mmpbx.internalcalls.save"', source)
 
     def test_internal_calls_web_rule_registered(self):
         unlock = (GUI / "tmp/web_unlock").read_text()
@@ -248,7 +233,7 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         source = INTERNAL_MODAL.read_text()
         self.assertIn('"^[%d%*#]+$"', source)
         self.assertIn("#value <= 32", source)
-        self.assertIn("used[row.number]", source)
+        self.assertIn("used[number]", source)
         self.assertIn("Number must be unique", source)
 
     def test_device_names_are_untainted_before_use_as_keys(self):
@@ -295,124 +280,70 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
     @staticmethod
     def calls_of(out):
         line = out.rstrip().rsplit("CALLS:", 1)[1]
-        return line.split(";") if line else []
+        return line.split("\t") if line else []
+
+    SAVE = "rpc.mmpbx.internalcalls.save"
+    UNCHANGED_PAYLOAD = ("internal_profile_0|100|1|fxs_dev_0|fxs_dev_0,fxs_dev_1;"
+                         "internal_profile_1|101|1|fxs_dev_1|fxs_dev_0")
 
     @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_unchanged_save_writes_nothing(self):
+    def test_internal_calls_save_is_one_set_then_one_apply(self):
         out = self.run_internal_page(self.UNCHANGED_POST)
         self.assertIn("ALERT:Saved.", out)
-        self.assertEqual(self.calls_of(out), ["apply"])
+        self.assertEqual(self.calls_of(out), [f"set {self.SAVE}={self.UNCHANGED_PAYLOAD}", "apply"])
 
     @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_new_row_uses_the_rendered_field_names(self):
+    def test_internal_calls_new_row_is_sent_in_the_same_set(self):
         fields = set(re.findall(r'name="(\w+)"', self.run_internal_page("return nil")))
         self.assertIn("number_new", fields)
         self.assertNotIn("delete_0", fields)
-        post = self.UNCHANGED_POST.replace('number_new = t("")', 'number_new = t("*55*7"), ring_new_fxs_dev_1 = t("1")')
+        post = self.UNCHANGED_POST.replace('number_new = t("")',
+                                           'number_new = t("*55*7"), ring_new_fxs_dev_1 = t("1"), from_new = t("fxs_dev_0")')
         calls = self.calls_of(self.run_internal_page(post))
-        for expected in ("add uci.mmpbxinternalnet.profile.internal_profile_2",
-                         "set uci.mmpbxinternalnet.profile.@internal_profile_2.number=*55*7",
-                         "set uci.mmpbx.profile.@internal_profile_2.config=mmpbxinternalnet",
-                         "set uci.mmpbx.incoming_map.@incoming_map_internal_profile_2.profile=internal_profile_2"):
-            self.assertIn(expected, calls)
-        # the list item is addressed by the index that add() returned
-        self.assertIn("set uci.mmpbx.incoming_map.@incoming_map_internal_profile_2.device.@k11.value=fxs_dev_1", calls)
-        # no "Calls from": no internal_map, like the stock profiles without a device
-        self.assertFalse([c for c in calls if "internal_map" in c])
-        self.assertEqual(calls[-1], "apply")
+        self.assertEqual(calls, [f"set {self.SAVE}={self.UNCHANGED_PAYLOAD};new|*55*7|0|fxs_dev_0|fxs_dev_1", "apply"])
 
     @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_new_row_without_rings_still_gets_an_incoming_map(self):
-        post = self.UNCHANGED_POST.replace('number_new = t("")', 'number_new = t("*55*7")')
+    def test_internal_calls_payload_carries_changes_and_cleared_fields(self):
+        post = (self.UNCHANGED_POST.replace('number_0 = t("100"), enabled_0 = t("1")', 'number_0 = t("200")')
+                                   .replace('from_1 = t("fxs_dev_1")', 'from_1 = t("")')
+                                   .replace('ring_0_fxs_dev_0 = t("1"), ring_0_fxs_dev_1 = t("1")', 'ring_0_fxs_dev_1 = t("1")'))
         calls = self.calls_of(self.run_internal_page(post))
-        self.assertIn("add uci.mmpbx.incoming_map.incoming_map_internal_profile_2", calls)
-        self.assertIn("set uci.mmpbx.incoming_map.@incoming_map_internal_profile_2.profile=internal_profile_2", calls)
-        self.assertEqual(calls.count("add uci.mmpbx.incoming_map.incoming_map_internal_profile_2"), 1)
-
-    @staticmethod
-    def service_writes(calls, service):
-        base = f"uci.mmpbx.service.@{service}.profile."
-        return [c for c in calls if base in c]
+        self.assertEqual(calls[0], f"set {self.SAVE}=internal_profile_0|200|0|fxs_dev_0|fxs_dev_1;"
+                                   "internal_profile_1|101|1||fxs_dev_0")
 
     @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_new_profile_joins_the_services_of_the_reference_profile(self):
-        post = self.UNCHANGED_POST.replace('number_new = t("")', 'number_new = t("*55*7")')
-        calls = self.calls_of(self.run_internal_page(post))
-        # reference = internal_profile_0 (lowest with an internal_map): lists that hold it get the new profile
-        for service, kept in (("service_clip", ["sip_profile_0", "internal_profile_0", "internal_profile_1"]),
-                              ("service_hold_internal_profile",
-                               ["internal_profile_0", "internal_profile_1", "builtin_internal_profile"]),
-                              ("service_only_zero", ["internal_profile_0", "sip_profile_1"])):
-            with self.subTest(service=service):
-                writes = self.service_writes(calls, service)
-                self.assertEqual([c.split("=")[-1] for c in writes if c.startswith("set")],
-                                 kept + ["internal_profile_2"])
-        # lists without the reference profile and single-profile lists (per-profile services) stay untouched
-        for service in ("service_hold", "service_dnd_internal_profile_1"):
-            self.assertEqual(self.service_writes(calls, service), [])
-        self.assertEqual(calls[-1], "apply")
-
-    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_service_reference_skips_profile_without_internal_map(self):
-        setup = 'data["uci.mmpbx.internal_map.@internal_map_internal_profile_0.profile"] = nil'
-        post = self.UNCHANGED_POST.replace('number_new = t("")', 'number_new = t("*55*7")')
-        calls = self.calls_of(self.run_internal_page(post, setup))
-        # reference = internal_profile_1: service_only_zero lacks it
-        self.assertEqual(self.service_writes(calls, "service_only_zero"), [])
-        self.assertTrue(self.service_writes(calls, "service_clip"))
-
-    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_service_list_failure_does_not_apply(self):
-        post = self.UNCHANGED_POST.replace('number_new = t("")', 'number_new = t("*55*7")')
-        out = self.run_internal_page(post, 'FAIL = "uci.mmpbx.service."')
+    def test_internal_calls_failed_set_shows_error_and_does_not_apply(self):
+        post = self.UNCHANGED_POST.replace('number_0 = t("100")', 'number_0 = t("200")')
+        out = self.run_internal_page(post, "FAIL = true")
         self.assertIn("ALERT:Error while saving changes", out)
+        self.assertNotIn("Saved.", out)
+        self.assertEqual(len(self.calls_of(out)), 1)
         self.assertNotIn("apply", self.calls_of(out))
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_failed_apply_is_not_reported_as_saved(self):
+        out = self.run_internal_page(self.UNCHANGED_POST, "APPLY_FAIL = true")
+        self.assertIn("ALERT:Error while applying changes", out)
+        self.assertNotIn("Saved.", out)
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_invalid_input_sends_nothing(self):
+        for label, post in (("charset", self.UNCHANGED_POST.replace('number_0 = t("100")', 'number_0 = t("1x")')),
+                            ("duplicate", self.UNCHANGED_POST.replace('number_1 = t("101")', 'number_1 = t("100")')),
+                            ("device", self.UNCHANGED_POST.replace('from_1 = t("fxs_dev_1")', 'from_1 = t("nope_dev_0")'))):
+            with self.subTest(label):
+                out = self.run_internal_page(post)
+                self.assertIn("ALERT:", out)
+                self.assertNotIn("Saved.", out)
+                self.assertEqual(self.calls_of(out), [])
 
     @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
     def test_internal_calls_profile_unknown_to_mmpbx_is_not_listed(self):
         html = self.run_internal_page("return nil", "mmpbx_pn[2] = nil")
         self.assertIn('name="number_0"', html)
         self.assertNotIn('name="number_1"', html)
-
-    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_write_creates_missing_maps(self):
-        setup = ('data["uci.mmpbx.internal_map.@internal_map_internal_profile_1.profile"] = nil\n'
-                 'data["uci.mmpbx.incoming_map.@incoming_map_internal_profile_1.profile"] = nil')
-        post = self.UNCHANGED_POST.replace('from_1 = t("fxs_dev_1")', 'from_1 = t("fxs_dev_0")') \
-                                  .replace('ring_1_fxs_dev_0 = t("1")', 'ring_1_fxs_dev_1 = t("1")')
-        calls = self.calls_of(self.run_internal_page(post, setup))
-        for expected in ("add uci.mmpbx.internal_map.internal_map_internal_profile_1",
-                         "set uci.mmpbx.internal_map.@internal_map_internal_profile_1.profile=internal_profile_1",
-                         "set uci.mmpbx.internal_map.@internal_map_internal_profile_1.device=fxs_dev_0",
-                         "add uci.mmpbx.incoming_map.incoming_map_internal_profile_1",
-                         "set uci.mmpbx.incoming_map.@incoming_map_internal_profile_1.profile=internal_profile_1"):
-            self.assertIn(expected, calls)
-
-    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_failed_write_shows_error_and_does_not_apply(self):
-        post = self.UNCHANGED_POST.replace('number_0 = t("100")', 'number_0 = t("200")')
-        out = self.run_internal_page(post, 'FAIL = "internalnet.profile.@internal_profile_0.number"')
-        self.assertIn("ALERT:Error while saving changes", out)
-        self.assertNotIn("Saved.", out)
-        self.assertNotIn("apply", self.calls_of(out))
-
-    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_ring_save_keeps_devices_without_a_checkbox(self):
-        setup = ('data["uci.mmpbx.incoming_map.@incoming_map_internal_profile_1.device."] = '
-                 '{ entry("p", "value", "fxs_dev_0"), entry("p", "value", "dect_dev_3") }')
-        post = self.UNCHANGED_POST.replace('ring_1_fxs_dev_0 = t("1")', 'ring_1_fxs_dev_1 = t("1")')
-        calls = self.calls_of(self.run_internal_page(post, setup))
-        self.assertEqual(sorted(c.split("=")[-1] for c in calls if ".device.@k" in c), ["dect_dev_3", "fxs_dev_1"])
-        # an unchanged save keeps the unlisted device too, without a write
-        out = self.run_internal_page(self.UNCHANGED_POST, setup)
-        self.assertEqual(self.calls_of(out), ["apply"])
-
-    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_clearing_calls_from_deletes_the_internal_map(self):
-        post = self.UNCHANGED_POST.replace('from_1 = t("fxs_dev_1")', 'from_1 = t("")')
-        calls = self.calls_of(self.run_internal_page(post))
-        self.assertIn("del uci.mmpbx.internal_map.@internal_map_internal_profile_1.", calls)
-        self.assertFalse([c for c in calls if c.endswith(".device=")])
+        out = self.run_internal_page(self.UNCHANGED_POST, "mmpbx_pn[2] = nil")
+        self.assertEqual(self.calls_of(out)[0], f"set {self.SAVE}=internal_profile_0|100|1|fxs_dev_0|fxs_dev_0,fxs_dev_1")
 
     @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
     def test_inout_rpc_maps_declare_ten_sip_devices(self):

@@ -9,7 +9,6 @@ local message_helper = require("web.uimessage_helper")
 local html_escape = require("web.web").html_escape
 
 local profile_path = "uci.mmpbxinternalnet.profile."
-local internal_network = "internal_net"
 local dev_config = { "mmpbxbrcmfxsdev", "mmpbxbrcmdectdev", "mmpbxdectdev", "mmpbxrvsipdev" }
 
 -- Datamodel and post values are tainted userdata in ngx: they do not work as table
@@ -88,36 +87,6 @@ local function device_valid(value)
   return value == "" or device_known[value] == true
 end
 
--- A failed write must not end in "Saved.": ok() records the failure of a datamodel call.
-local failed = false
-local function ok(result)
-  if not result then
-    failed = true
-  end
-  return result
-end
-
-local function set_list(path, values)
-  proxy.del(path)
-  for _, value in ipairs(values) do
-    local index = ok(proxy.add(path))
-    if index then
-      ok(proxy.set(path .. "@" .. index .. ".value", value))
-    end
-  end
-end
-
--- Creates the map section of a profile when mmpbx has none. Returns the section path.
-local function ensure_map(kind, name)
-  local section = kind .. "_" .. name
-  local base = "uci.mmpbx." .. kind .. ".@" .. section .. "."
-  if get_value(base .. "profile") == "" then
-    ok(proxy.add("uci.mmpbx." .. kind .. ".", section))
-    ok(proxy.set(base .. "profile", name))
-  end
-  return base
-end
-
 local function read_profile(name)
   local map = "uci.mmpbx.incoming_map.@incoming_map_" .. name .. "."
   return {
@@ -129,152 +98,64 @@ local function read_profile(name)
   }
 end
 
-local function list_equal(a, b)
-  local function key(list)
-    local copy = { unpack(list) }
-    table.sort(copy)
-    return table.concat(copy, ",")
-  end
-  return key(a) == key(b)
-end
-
--- Devices in a ring list that the page has no checkbox for (unknown, removed): a save keeps them.
-local function unlisted(ring)
-  local kept = {}
-  for _, dev in ipairs(ring) do
-    if not device_known[dev] then
-      kept[#kept + 1] = dev
-    end
-  end
-  return kept
-end
-
--- A new internal profile gets the services of a reference profile: the lowest listed one
--- with an internal_map (else the lowest). Stock lists every internal profile in the
--- multi-profile service sections (CLIP, CLIR, HOLD, ...). Single-profile lists (DND) are per profile.
-local function join_services(names, new_name)
-  local reference = names[1]
-  for _, name in ipairs(names) do
-    if get_value("uci.mmpbx.internal_map.@internal_map_" .. name .. ".profile") ~= "" then
-      reference = name
-      break
-    end
-  end
-  if not reference then
-    return
-  end
-  for _, service in ipairs(section_names("uci.mmpbx.service.")) do
-    local path = "uci.mmpbx.service.@" .. service .. ".profile."
-    local list = get_list(path)
-    local has_reference = false
-    for _, name in ipairs(list) do
-      has_reference = has_reference or name == reference
-    end
-    if #list > 1 and has_reference then
-      list[#list + 1] = new_name
-      set_list(path, list)
-    end
-  end
-end
-
--- Both configs are written in one save with a single apply: mmpbxinternalnet
--- first, then mmpbx.
+-- The whole form goes to the rpc.mmpbx.internalcalls mapping in one proxy.set: transformer runs it
+-- as one transaction and reverts both configs (mmpbx, mmpbxinternalnet) when any write fails.
+-- Rows are "profile|number|enabled|calls from|ring devices" joined by ";"; the mapping validates them again.
 local function save(posted)
   local names = profile_names()
-  local errors, used = {}, {}
-  local free_n = 0
-  local taken = {}
-  for _, name in ipairs(names) do
-    taken[name] = true
-  end
-  while taken["internal_profile_" .. free_n] do
-    free_n = free_n + 1
-  end
+  local errors, used, payload = {}, {}, {}
 
   local function post(field)
     return plain(posted[field])
   end
 
-  local function read_row(key, current)
-    local row = { number = post("number_" .. key) or "", ring = {} }
-    row.enabled = post("enabled_" .. key) == "1"
-    row.from = post("from_" .. key) or ""
+  local function add_row(name, key)
+    local number = post("number_" .. key) or ""
+    local from = post("from_" .. key) or ""
+    local ring = {}
     for _, dev in ipairs(devices) do
       if post("ring_" .. key .. "_" .. dev[1]) == "1" then
-        row.ring[#row.ring + 1] = dev[1]
+        ring[#ring + 1] = dev[1]
       end
     end
-    if not number_valid(row.number) then
+    if not number_valid(number) then
       errors[#errors + 1] = T"Number must contain only digits, * and #, at most 32 characters."
-    elseif used[row.number] then
-      errors[#errors + 1] = T"Number must be unique: " .. html_escape(row.number)
+    elseif used[number] then
+      errors[#errors + 1] = T"Number must be unique: " .. html_escape(number)
     end
-    used[row.number] = true
-    if not device_valid(row.from) then
+    used[number] = true
+    if not device_valid(from) then
       errors[#errors + 1] = T"Invalid device."
     end
-    return row
+    payload[#payload + 1] = table.concat({ name, number, post("enabled_" .. key) == "1" and "1" or "0", from,
+      table.concat(ring, ",") }, "|")
   end
 
-  local rows = {}
   for _, name in ipairs(names) do
-    rows[#rows + 1] = { name = name, row = read_row(name:match("%d+$")), current = read_profile(name) }
+    add_row(name, name:match("%d+$"))
   end
-  local new_row
   if (post("number_new") or "") ~= "" then
-    new_row = read_row("new")
-    new_row.name = "internal_profile_" .. free_n
+    add_row("new", "new")
   end
   if #errors > 0 then
     return errors
   end
+  if #payload == 0 then
+    return nil, true
+  end
 
-  for _, item in ipairs(rows) do
-    local base, cur, row = profile_path .. "@" .. item.name .. ".", item.current, item.row
-    if cur.number ~= row.number then ok(proxy.set(base .. "number", row.number)) end
-    if cur.enabled ~= row.enabled then ok(proxy.set(base .. "enabled", row.enabled and "1" or "0")) end
-  end
-  if new_row then
-    local base = profile_path .. "@" .. new_row.name .. "."
-    ok(proxy.add(profile_path, new_row.name))
-    ok(proxy.set(base .. "network", internal_network))
-    ok(proxy.set(base .. "number", new_row.number))
-    ok(proxy.set(base .. "enabled", new_row.enabled and "1" or "0"))
-  end
-  -- mmpbx maps. An internal_map exists only while "Calls from" is set: the stock
-  -- profiles without a device have none.
-  local function write_maps(name, cur, row)
-    if cur.from ~= row.from then
-      if row.from == "" then
-        ok(proxy.del("uci.mmpbx.internal_map.@internal_map_" .. name .. "."))
-      else
-        ok(proxy.set(ensure_map("internal_map", name) .. "device", row.from))
-      end
+  local ok, msg = proxy.set({ ["rpc.mmpbx.internalcalls.save"] = table.concat(payload, ";") })
+  if not ok then
+    if type(msg) == "table" and msg[1] then
+      ngx.log(ngx.ERR, "internal calls set failed: " .. tostring(msg[1].errmsg))
     end
-    local ring = { unpack(row.ring) }
-    for _, dev in ipairs(unlisted(cur.ring)) do
-      ring[#ring + 1] = dev
-    end
-    if not list_equal(cur.ring, ring) then
-      set_list(ensure_map("incoming_map", name) .. "device.", ring)
-    elseif cur.new then
-      ensure_map("incoming_map", name)
-    end
-  end
-  for _, item in ipairs(rows) do
-    write_maps(item.name, item.current, item.row)
-  end
-  if new_row then
-    local name = new_row.name
-    ok(proxy.add("uci.mmpbx.profile.", name))
-    ok(proxy.set("uci.mmpbx.profile.@" .. name .. ".config", "mmpbxinternalnet"))
-    write_maps(name, { from = "", ring = {}, new = true }, new_row)
-    join_services(names, name)
-  end
-  if failed then
     return { T"Error while saving changes" }
   end
-  proxy.apply()
+  ok, msg = proxy.apply()
+  if not ok then
+    ngx.log(ngx.ERR, "internal calls apply failed: " .. tostring(msg))
+    return { T"Error while applying changes" }
+  end
   return nil, true
 end
 
