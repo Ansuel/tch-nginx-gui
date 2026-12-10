@@ -10,7 +10,7 @@ local html_escape = require("web.web").html_escape
 
 local profile_path = "uci.mmpbxinternalnet.profile."
 local internal_network = "internal_net"
-local dev_config = { "mmpbxbrcmfxsdev", "mmpbxbrcmdectdev", "mmpbxrvsipdev" }
+local dev_config = { "mmpbxbrcmfxsdev", "mmpbxbrcmdectdev", "mmpbxdectdev", "mmpbxrvsipdev" }
 
 -- Datamodel and post values are tainted userdata in ngx: they do not work as table
 -- keys or in table.concat. Untaint them where they enter the page.
@@ -51,11 +51,25 @@ for _, config in ipairs(dev_config) do
 end
 table.sort(devices, function(a, b) return a[1] < b[1] end)
 
-local function profile_names()
+local function section_names(path)
   local names = {}
-  for _, entry in ipairs(proxy.getPN(profile_path, true) or {}) do
+  for _, entry in ipairs(proxy.getPN(path, true) or {}) do
     local name = plain(entry.path):match("%.@?([^%.]+)%.$")
-    if name and name:match("^internal_profile_%d+$") then
+    if name then
+      names[#names + 1] = name
+    end
+  end
+  return names
+end
+
+-- Internal profiles that mmpbx also knows: a profile in mmpbxinternalnet alone is not usable.
+local function profile_names()
+  local in_mmpbx, names = {}, {}
+  for _, name in ipairs(section_names("uci.mmpbx.profile.")) do
+    in_mmpbx[name] = true
+  end
+  for _, name in ipairs(section_names(profile_path)) do
+    if name:match("^internal_profile_%d+$") and in_mmpbx[name] then
       names[#names + 1] = name
     end
   end
@@ -74,12 +88,34 @@ local function device_valid(value)
   return value == "" or device_known[value] == true
 end
 
+-- A failed write must not end in "Saved.": ok() records the failure of a datamodel call.
+local failed = false
+local function ok(result)
+  if not result then
+    failed = true
+  end
+  return result
+end
+
 local function set_list(path, values)
   proxy.del(path)
-  for index, value in ipairs(values) do
-    proxy.add(path)
-    proxy.set(path .. "@" .. index .. ".value", value)
+  for _, value in ipairs(values) do
+    local index = ok(proxy.add(path))
+    if index then
+      ok(proxy.set(path .. "@" .. index .. ".value", value))
+    end
   end
+end
+
+-- Creates the map section of a profile when mmpbx has none. Returns the section path.
+local function ensure_map(kind, name)
+  local section = kind .. "_" .. name
+  local base = "uci.mmpbx." .. kind .. ".@" .. section .. "."
+  if get_value(base .. "profile") == "" then
+    ok(proxy.add("uci.mmpbx." .. kind .. ".", section))
+    ok(proxy.set(base .. "profile", name))
+  end
+  return base
 end
 
 local function read_profile(name)
@@ -94,14 +130,30 @@ local function read_profile(name)
 end
 
 local function list_equal(a, b)
-  return table.concat(a, ",") == table.concat(b, ",")
+  local function key(list)
+    local copy = { unpack(list) }
+    table.sort(copy)
+    return table.concat(copy, ",")
+  end
+  return key(a) == key(b)
+end
+
+-- Devices in a ring list that the page has no checkbox for (unknown, removed): a save keeps them.
+local function unlisted(ring)
+  local kept = {}
+  for _, dev in ipairs(ring) do
+    if not device_known[dev] then
+      kept[#kept + 1] = dev
+    end
+  end
+  return kept
 end
 
 -- Both configs are written in one save with a single apply: mmpbxinternalnet
 -- first, then mmpbx.
 local function save(posted)
   local names = profile_names()
-  local kept, errors, used = {}, {}, {}
+  local errors, used = {}, {}
   local free_n = 0
   local taken = {}
   for _, name in ipairs(names) do
@@ -136,17 +188,12 @@ local function save(posted)
     return row
   end
 
-  local rows, deleted = {}, {}
+  local rows = {}
   for _, name in ipairs(names) do
-    local key = name:match("%d+$")
-    if post("delete_" .. key) == "1" then
-      deleted[#deleted + 1] = name
-    else
-      rows[#rows + 1] = { name = name, row = read_row(key), current = read_profile(name) }
-    end
+    rows[#rows + 1] = { name = name, row = read_row(name:match("%d+$")), current = read_profile(name) }
   end
   local new_row
-  if (post("new_number") or "") ~= "" then
+  if (post("number_new") or "") ~= "" then
     new_row = read_row("new")
     new_row.name = "internal_profile_" .. free_n
   end
@@ -154,49 +201,47 @@ local function save(posted)
     return errors
   end
 
-  local function remove(config, stype, section)
-    proxy.del(string.format("uci.%s.%s.@%s.", config, stype, section))
-  end
-  for _, name in ipairs(deleted) do
-    remove("mmpbxinternalnet", "profile", name)
-    remove("mmpbx", "profile", name)
-    remove("mmpbx", "internal_map", "internal_map_" .. name)
-    remove("mmpbx", "incoming_map", "incoming_map_" .. name)
-  end
   for _, item in ipairs(rows) do
     local base, cur, row = profile_path .. "@" .. item.name .. ".", item.current, item.row
-    if cur.number ~= row.number then proxy.set(base .. "number", row.number) end
-    if cur.enabled ~= row.enabled then proxy.set(base .. "enabled", row.enabled and "1" or "0") end
+    if cur.number ~= row.number then ok(proxy.set(base .. "number", row.number)) end
+    if cur.enabled ~= row.enabled then ok(proxy.set(base .. "enabled", row.enabled and "1" or "0")) end
   end
   if new_row then
     local base = profile_path .. "@" .. new_row.name .. "."
-    proxy.add(profile_path, new_row.name)
-    proxy.set(base .. "network", internal_network)
-    proxy.set(base .. "number", new_row.number)
-    proxy.set(base .. "enabled", new_row.enabled and "1" or "0")
+    ok(proxy.add(profile_path, new_row.name))
+    ok(proxy.set(base .. "network", internal_network))
+    ok(proxy.set(base .. "number", new_row.number))
+    ok(proxy.set(base .. "enabled", new_row.enabled and "1" or "0"))
   end
-  -- mmpbx maps
-  for _, item in ipairs(rows) do
-    local cur, row = item.current, item.row
+  -- mmpbx maps. An internal_map exists only while "Calls from" is set: the stock
+  -- profiles without a device have none.
+  local function write_maps(name, cur, row)
     if cur.from ~= row.from then
-      proxy.set("uci.mmpbx.internal_map.@internal_map_" .. item.name .. ".device", row.from)
+      if row.from == "" then
+        ok(proxy.del("uci.mmpbx.internal_map.@internal_map_" .. name .. "."))
+      else
+        ok(proxy.set(ensure_map("internal_map", name) .. "device", row.from))
+      end
     end
-    if not list_equal(cur.ring, row.ring) then
-      set_list("uci.mmpbx.incoming_map.@incoming_map_" .. item.name .. ".device.", row.ring)
+    local ring = { unpack(row.ring) }
+    for _, dev in ipairs(unlisted(cur.ring)) do
+      ring[#ring + 1] = dev
     end
+    if not list_equal(cur.ring, ring) then
+      set_list(ensure_map("incoming_map", name) .. "device.", ring)
+    end
+  end
+  for _, item in ipairs(rows) do
+    write_maps(item.name, item.current, item.row)
   end
   if new_row then
     local name = new_row.name
-    proxy.add("uci.mmpbx.profile.", name)
-    proxy.set("uci.mmpbx.profile.@" .. name .. ".config", "mmpbxinternalnet")
-    proxy.add("uci.mmpbx.internal_map.", "internal_map_" .. name)
-    proxy.set("uci.mmpbx.internal_map.@internal_map_" .. name .. ".profile", name)
-    if new_row.from ~= "" then
-      proxy.set("uci.mmpbx.internal_map.@internal_map_" .. name .. ".device", new_row.from)
-    end
-    proxy.add("uci.mmpbx.incoming_map.", "incoming_map_" .. name)
-    proxy.set("uci.mmpbx.incoming_map.@incoming_map_" .. name .. ".profile", name)
-    set_list("uci.mmpbx.incoming_map.@incoming_map_" .. name .. ".device.", new_row.ring)
+    ok(proxy.add("uci.mmpbx.profile.", name))
+    ok(proxy.set("uci.mmpbx.profile.@" .. name .. ".config", "mmpbxinternalnet"))
+    write_maps(name, { from = "", ring = {} }, new_row)
+  end
+  if failed then
+    return { T"Error while saving changes" }
   end
   proxy.apply()
   return nil, true
@@ -245,18 +290,17 @@ local function ring_boxes(key, selected)
   return table.concat(html)
 end
 
-local function row_html(key, number, enabled, ring, from, delete_cell)
+local function row_html(key, number, enabled, ring, from, placeholder)
   return '<tr><td><input type="text" class="span2" maxlength="32" name="number_' .. key .. '" value="' ..
-    html_escape(number) .. '"></td><td>' .. checkbox("enabled_" .. key, enabled) .. '</td><td>' ..
-    ring_boxes(key, ring) .. '</td><td>' .. device_select("from_" .. key, from) .. '</td><td>' ..
-    delete_cell .. '</td></tr>'
+    html_escape(number) .. '"' .. (placeholder and ' placeholder="' .. html_escape(placeholder) .. '"' or "") ..
+    '></td><td>' .. checkbox("enabled_" .. key, enabled) .. '</td><td>' ..
+    ring_boxes(key, ring) .. '</td><td>' .. device_select("from_" .. key, from) .. '</td></tr>'
 end
 
 local rows_html = {}
 for _, profile in ipairs(profiles) do
   local key = profile.name:match("%d+$")
-  rows_html[#rows_html + 1] = row_html(key, profile.number, profile.enabled, profile.ring, profile.from,
-    checkbox("delete_" .. key, false))
+  rows_html[#rows_html + 1] = row_html(key, profile.number, profile.enabled, profile.ring, profile.from)
 end
 rows_html[#rows_html + 1] = row_html("new", "", true, {}, "", T"New")
 
@@ -279,8 +323,7 @@ ngx.print('\
     <fieldset id="mmpbx-internalcalls-tab"><legend>'); ngx.print( T"Internal Calls" ); ngx.print('</legend>\
     <table class="table table-striped" id="internalcalls">\
       <thead><tr><th>'); ngx.print( T"Number" ); ngx.print('</th><th>'); ngx.print( T"Enabled" );
-  ngx.print('</th><th>'); ngx.print( T"Rings" ); ngx.print('</th><th>'); ngx.print( T"Calls from" );
-  ngx.print('</th><th>'); ngx.print( T"Delete" ); ngx.print('</th></tr></thead>\
+  ngx.print('</th><th>'); ngx.print( T"Rings" ); ngx.print('</th><th>'); ngx.print( T"Calls from" ); ngx.print('</th></tr></thead>\
       <tbody>'); ngx.print( table.concat(rows_html) ); ngx.print('</tbody>\
     </table>\
     </fieldset>\
