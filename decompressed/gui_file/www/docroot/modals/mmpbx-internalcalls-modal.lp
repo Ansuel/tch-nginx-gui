@@ -99,8 +99,10 @@ local function read_profile(name)
 end
 
 -- The whole form goes to the rpc.mmpbx.internalcalls mapping in one proxy.set: transformer runs it
--- as one transaction and reverts both configs (mmpbx, mmpbxinternalnet) when any write fails.
+-- as one transaction: when any write fails the mapping reverts both configs (mmpbx, mmpbxinternalnet)
+-- and the transformer drops the queued restart.
 -- Rows are "profile|number|enabled|calls from|ring devices" joined by ";"; the mapping validates them again.
+-- The ring is the ticked devices plus the devices of the current ring that this page cannot show.
 local function save(posted)
   local names = profile_names()
   local errors, used, payload = {}, {}, {}
@@ -109,13 +111,18 @@ local function save(posted)
     return plain(posted[field])
   end
 
-  local function add_row(name, key)
+  local function add_row(name, key, current_ring)
     local number = post("number_" .. key) or ""
     local from = post("from_" .. key) or ""
     local ring = {}
     for _, dev in ipairs(devices) do
       if post("ring_" .. key .. "_" .. dev[1]) == "1" then
         ring[#ring + 1] = dev[1]
+      end
+    end
+    for _, dev in ipairs(current_ring) do
+      if not device_known[dev] then
+        ring[#ring + 1] = dev
       end
     end
     if not number_valid(number) then
@@ -132,10 +139,10 @@ local function save(posted)
   end
 
   for _, name in ipairs(names) do
-    add_row(name, name:match("%d+$"))
+    add_row(name, name:match("%d+$"), read_profile(name).ring)
   end
   if (post("number_new") or "") ~= "" then
-    add_row("new", "new")
+    add_row("new", "new", {})
   end
   if #errors > 0 then
     return errors

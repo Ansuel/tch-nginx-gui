@@ -25,6 +25,7 @@ local live = {
     { name = "incoming_map_internal_profile_0", type = "incoming_map", o = { profile = "internal_profile_0", device = { "fxs_dev_0", "fxs_dev_1" } } },
     { name = "incoming_map_internal_profile_1", type = "incoming_map", o = { profile = "internal_profile_1", device = { "fxs_dev_0" } } },
     { name = "service_clip", type = "service", o = { profile = { "sip_profile_0", "internal_profile_0", "internal_profile_1" } } },
+    { name = "service_hold_internal_profile", type = "service", o = { profile = { "internal_profile_0", "internal_profile_1", "builtin_internal_profile" } } },
     { name = "service_only_zero", type = "service", o = { profile = { "internal_profile_0", "sip_profile_1" } } },
     { name = "service_hold", type = "service", o = { profile = { "sip_profile_0" } } },
     { name = "service_dnd", type = "service", o = { profile = { "internal_profile_1" } } },
@@ -81,23 +82,24 @@ local MAPPING
 register = function(m) MAPPING = m end
 assert(loadfile(MAPFILE))()
 
--- Runs one SPV like the transformer: ok -> commit and keep the queue, error -> revert and drop it.
+-- Runs one SPV like the transformer: the setter runs first; the mapping is tracked (so commit or revert
+-- hooks run) only when the setter returned without error. On failure the queue is dropped and the
+-- uncommitted delta stays in the shared cursor: a later commit of the config would write it.
 local function run(payload)
   queue = {}
-  local ok, err = pcall(MAPPING.set.save, MAPPING, "save", payload)
-  if ok then
+  local pcr, svalue, errmsg = pcall(MAPPING.set.save, MAPPING, "save", payload)
+  if pcr and (svalue or not errmsg) then
     MAPPING.commit()
     committed_queue = queue
-  else
-    MAPPING.revert()
-    committed_queue = {}
+    return true
   end
-  return ok, err
+  committed_queue = {}
+  return false, tostring(pcr and errmsg or svalue)
 end
 
-local function dump(config)
+local function dump(config, store)
   local out = {}
-  for _, s in ipairs(live[config] or {}) do
+  for _, s in ipairs((store or live)[config] or {}) do
     local keys = {}
     for k in pairs(s.o) do keys[#keys + 1] = k end
     table.sort(keys)
@@ -110,6 +112,12 @@ local function dump(config)
   end
   table.sort(out)
   return table.concat(out, "\n")
+end
+-- no uncommitted delta may stay in the shared cursor after a failed request
+local function assert_clean()
+  for _, c in ipairs({ "mmpbx", "mmpbxinternalnet" }) do
+    assert(dump(c, work) == dump(c, live), "leftover delta in " .. c .. ":\n" .. dump(c, work))
+  end
 end
 local function state() return dump("mmpbxinternalnet") .. "\n--\n" .. dump("mmpbx") end
 local function fields(...) return table.concat({ ... }, "|") end
@@ -159,6 +167,7 @@ class InternalCallsMapTests(unittest.TestCase):
                                    fields("internal_profile_1", "101", "1", "fxs_dev_1", "fxs_dev_1")))
           assert(not ok and tostring(err):find("write failed", 1, true), tostring(err))
           assert(state() == BEFORE, state())
+          assert_clean()
           assert(#committed_queue == 0)
         """)
 
@@ -168,6 +177,7 @@ class InternalCallsMapTests(unittest.TestCase):
           local ok = run(UNCHANGED .. ";" .. fields("new", "555", "1", "", ""))
           assert(not ok)
           assert(state() == BEFORE, state())
+          assert_clean()
           assert(#committed_queue == 0)
         """)
 
@@ -180,6 +190,7 @@ class InternalCallsMapTests(unittest.TestCase):
             "internal_profile_2:profile{config=mmpbxinternalnet}",
             "incoming_map_internal_profile_2:incoming_map{device=fxs_dev_1 profile=internal_profile_2}",
             "service_clip:service{profile=sip_profile_0,internal_profile_0,internal_profile_1,internal_profile_2}",
+            "service_hold_internal_profile:service{profile=internal_profile_0,internal_profile_1,builtin_internal_profile,internal_profile_2}",
             "service_only_zero:service{profile=internal_profile_0,sip_profile_1,internal_profile_2}",
             "service_hold:service{profile=sip_profile_0}",
             "service_dnd:service{profile=internal_profile_1}" }) do
@@ -218,13 +229,39 @@ class InternalCallsMapTests(unittest.TestCase):
     def test_ring_save_keeps_devices_the_form_cannot_list(self):
         setup = ('for _, s in ipairs(live.mmpbx) do if s.name == "incoming_map_internal_profile_1" then '
                  's.o.device = { "fxs_dev_0", "dect_dev_3" } end end')
+        # the page sends the devices it cannot list as part of the ring; the mapping accepts a name that is
+        # already in the current ring, and writes exactly the list it gets
         self.lua("""
-          assert(run(UNCHANGED))
+          local keep = rows(fields("internal_profile_0", "100", "1", "fxs_dev_0", "fxs_dev_0,fxs_dev_1"),
+                            fields("internal_profile_1", "101", "1", "fxs_dev_1", "fxs_dev_0,dect_dev_3"))
+          assert(run(keep))
           assert(state() == BEFORE)
           assert(run(rows(fields("internal_profile_0", "100", "1", "fxs_dev_0", "fxs_dev_0,fxs_dev_1"),
-                          fields("internal_profile_1", "101", "1", "fxs_dev_1", "fxs_dev_1"))))
+                          fields("internal_profile_1", "101", "1", "fxs_dev_1", "fxs_dev_1,dect_dev_3"))))
           assert(state():find("incoming_map_internal_profile_1:incoming_map{device=fxs_dev_1,dect_dev_3 profile=internal_profile_1}", 1, true), state())
+          -- a name that is neither known nor already in the ring is rejected
+          assert(not run(rows(fields("internal_profile_0", "100", "1", "fxs_dev_0", "fxs_dev_0,dect_dev_3"))))
+          assert_clean()
         """, setup)
+
+    def test_ring_device_removed_by_the_payload_is_removed(self):
+        setup = ('for _, s in ipairs(live.mmpbx) do if s.name == "incoming_map_internal_profile_1" then '
+                 's.o.device = { "fxs_dev_0", "dect_dev_3" } end end')
+        self.lua("""
+          assert(run(rows(fields("internal_profile_1", "101", "1", "fxs_dev_1", "fxs_dev_0"))))
+          assert(state():find("incoming_map_internal_profile_1:incoming_map{device=fxs_dev_0 profile=internal_profile_1}", 1, true), state())
+        """, setup)
+
+    def test_failed_setter_returns_nil_and_message_and_reverts_by_itself(self):
+        # the transformer tracks a mapping (and so calls revert) only after the setter succeeded
+        self.lua("""
+          FAIL = "incoming_map_internal_profile_1.device"
+          local pcr, value, err = pcall(MAPPING.set.save, MAPPING, "save",
+            rows(fields("internal_profile_0", "200", "1", "fxs_dev_0", "fxs_dev_0,fxs_dev_1"),
+                 fields("internal_profile_1", "101", "1", "fxs_dev_1", "fxs_dev_1")))
+          assert(pcr and value == nil and tostring(err):find("write failed", 1, true), tostring(value) .. tostring(err))
+          assert_clean()
+        """)
 
     def test_all_rings_cleared_removes_the_device_list(self):
         self.lua("""

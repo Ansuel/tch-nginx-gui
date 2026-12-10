@@ -2,9 +2,11 @@
 --- rpc.mmpbx.internalcalls. ------
 -----------------------------------
 -- One write-only parameter carries the whole Internal Calls form, so one proxy.set is one
--- transformer transaction: any error() below reverts mmpbx and mmpbxinternalnet together.
+-- transformer transaction. The transformer tracks a mapping (and so calls revert) only after its setter
+-- succeeded, so the setter reverts mmpbx and mmpbxinternalnet itself when a write fails.
 -- Payload: rows joined by ";", fields joined by "|":
---   <profile>|<number>|<enabled 0/1>|<calls from device or empty>|<ring devices joined by ",">
+--   <profile>|<number>|<enabled 0/1>|<calls from device or empty>|<final ring devices joined by ",">
+-- The ring is the whole list to write: the form adds the devices it cannot show to the ticked ones.
 -- <profile> is an existing internal_profile_N, or "new" for one row that adds a profile.
 local mmpbx_internalcalls = {
     objectType = {
@@ -207,9 +209,16 @@ local function apply_save(payload)
         if row.from ~= "" and not known_device[row.from] then
             fail("unknown device")
         end
+        -- a device the form cannot show stays only when it is already in the ring
+        local current = {}
+        if row.name ~= "new" then
+            for _, dev in ipairs(as_list(read(MMPBX, "incoming_map_" .. row.name, "device"))) do
+                current[dev] = true
+            end
+        end
         local in_ring = {}
         for _, dev in ipairs(row.ring) do
-            if not known_device[dev] or in_ring[dev] then
+            if not (known_device[dev] or current[dev]) or not dev:match("^[%w_]+$") or in_ring[dev] then
                 fail("unknown or repeated ring device")
             end
             in_ring[dev] = true
@@ -237,15 +246,8 @@ local function apply_save(payload)
                 write(MMPBX, ensure_map("internal_map", name), "device", row.from)
             end
         end
-        -- devices the form cannot list (removed, unknown) stay in the ring
-        local ring = { unpack(row.ring) }
-        for _, dev in ipairs(cur_ring) do
-            if not known_device[dev] then
-                ring[#ring + 1] = dev
-            end
-        end
-        if not same(sorted_copy(cur_ring), sorted_copy(ring)) then
-            write_list(MMPBX, ensure_map("incoming_map", name), "device", ring)
+        if not same(sorted_copy(cur_ring), sorted_copy(row.ring)) then
+            write_list(MMPBX, ensure_map("incoming_map", name), "device", row.ring)
         elseif row == new_row then
             ensure_map("incoming_map", name)
         end
@@ -283,7 +285,11 @@ end
 
 mmpbx_internalcalls.set = {
     save = function(mapping, param, value)
-        apply_save(value)
+        local ok, err = pcall(apply_save, value)
+        if not ok then
+            mmpbx_internalcalls.revert()
+            return nil, err
+        end
     end,
 }
 

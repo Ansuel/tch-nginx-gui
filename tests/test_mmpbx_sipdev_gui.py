@@ -312,6 +312,16 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
                                    "internal_profile_1|101|1||fxs_dev_0")
 
     @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_ring_keeps_devices_the_page_cannot_list(self):
+        setup = ('data["uci.mmpbx.incoming_map.@incoming_map_internal_profile_1.device."] = '
+                 '{ entry("p", "value", "fxs_dev_0"), entry("p", "value", "dect_dev_3") }')
+        calls = self.calls_of(self.run_internal_page(self.UNCHANGED_POST, setup))
+        self.assertIn("internal_profile_1|101|1|fxs_dev_1|fxs_dev_0,dect_dev_3", calls[0])
+        post = self.UNCHANGED_POST.replace('ring_1_fxs_dev_0 = t("1")', 'ring_1_fxs_dev_1 = t("1")')
+        calls = self.calls_of(self.run_internal_page(post, setup))
+        self.assertIn("internal_profile_1|101|1|fxs_dev_1|fxs_dev_1,dect_dev_3", calls[0])
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
     def test_internal_calls_failed_set_shows_error_and_does_not_apply(self):
         post = self.UNCHANGED_POST.replace('number_0 = t("100")', 'number_0 = t("200")')
         out = self.run_internal_page(post, "FAIL = true")
