@@ -123,8 +123,8 @@ local server_valid = {
   tcp_keepalive_time = number,
   tcp_keepalive_intvl = number,
   tcp_keepalive_probes = number,
-  trace_level = post_helper.getValidateNumberInRange(0, 9),
-  radvision_trace_level = post_helper.getValidateNumberInRange(0, 9),
+  trace_level = post_helper.getValidateNumberInRange(0, 4),
+  radvision_trace_level = post_helper.getValidateNumberInRange(0, 4),
 }
 
 local server_content, server_helpmsg = {}, {}

@@ -1,7 +1,8 @@
 """Patch the 16.3 uClibc plugin to load under glibc without section headers.
 - dynstr 'libc.so.0' -> 'libc.so.6' (same length)
 - DT_NEEDED 'ld-uClibc.so.0' -> repointed at the 'libc.so.6' string (duplicate NEEDED, harmless).
-- 3 imports renamed mm* -> sh* (same length), served by the layout shims in libcapn.so.1."""
+- 3 imports renamed mm* -> sh* (same length), served by the layout shims in libcapn.so.1.
+- the REGISTER log line no longer prints the auth password (', auth_passwd=%s' zeroed)."""
 import sys, struct
 from elftools.elf.elffile import ELFFile
 src, dst = sys.argv[1], sys.argv[2]
@@ -43,5 +44,12 @@ for old, new in (('mmDevInitialiseDeviceConfig', 'shDevInitialiseDeviceConfig'),
     assert not [r for r in refs if i < r < i + len(old)], old  # no suffix sharing
     data[strtab + i:strtab + i + len(old)] = new.encode()
     print(f'{old} -> {new} at file 0x{strtab + i:x}')
+# addAuthAccount logs the SIP password at trace level > 3: cut the format at ', auth_passwd=%s'.
+tail = b', auth_passwd=%s\0'
+assert data.count(b'auth_passwd') == 1 and data.count(tail) == 1
+o = data.index(tail)
+assert data[o - 12:o] == b'auth_user=%s'
+data[o:o + len(tail) - 1] = bytes(len(tail) - 1)  # zero the whole field: also drops the 'auth_passwd' string
+print(f'auth_passwd log field cut at file 0x{o:x}')
 open(dst, 'wb').write(data)
 print('ok')

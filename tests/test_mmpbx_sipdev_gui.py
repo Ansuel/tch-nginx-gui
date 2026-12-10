@@ -381,6 +381,16 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         self.assertIn("\toption user_friendly_name 'SIP Server'\n", default)
         self.assertIn("\toption x_reason_answered 'answered'\n", default)
 
+    def test_default_trace_level_does_not_log_sip_messages(self):
+        default = (GUI / "usr/share/modgui/mmpbxrvsipdev/mmpbxrvsipdev.default").read_text()
+        self.assertIn("\toption trace_level '2'\n", default)
+        self.assertIn("\toption radvision_trace_level '2'\n", default)
+
+    def test_trace_fields_accept_only_0_to_4(self):
+        source = MODAL.read_text()
+        for field in GLOBAL_OPTIONS:
+            self.assertIn(f"{field} = post_helper.getValidateNumberInRange(0, 4),", source)
+
     @unittest.skipUnless(shutil.which("luac"), "luac is not installed")
     def test_lua_sources_parse(self):
         for source in (MAP, MODAL, INOUT_MODAL, INTERNAL_MODAL, TABS):

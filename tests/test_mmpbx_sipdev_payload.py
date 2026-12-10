@@ -43,6 +43,9 @@ class MmpbxSipdevPayloadTests(unittest.TestCase):
             for marker in (b".debug_", b"/home/", b"/var/home", b"zig-cache", b"/Users/"):
                 self.assertNotIn(marker, data, f"{path.name}: {marker!r}")
 
+    def test_plugin_does_not_log_the_auth_password(self):
+        self.assertNotIn(b"auth_passwd", PLUGIN.read_bytes())
+
     @unittest.skipUnless(os.environ.get("MMPBXRVSIPDEV_163"), "set MMPBXRVSIPDEV_163 to the 16.3 plugin")
     def test_patch_is_reproducible(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,5 +1,5 @@
 config mmpbxrvsipdev 'global'
-	option trace_level '4'
+	option trace_level '2'
 	option radvision_trace_level '2'
 
 config server 'sip_server'

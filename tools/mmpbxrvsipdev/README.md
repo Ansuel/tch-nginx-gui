@@ -19,6 +19,7 @@ The 16.3 file is a uClibc plugin without section headers. The patch keeps the fi
 - NEEDED `libc.so.0` becomes `libc.so.6`.
 - NEEDED `ld-uClibc.so.0` is repointed to the `libc.so.6` string.
 - `.dynstr` import renames, same length: `mmDevInitialiseDeviceConfig` to `shDevInitialiseDeviceConfig`, `mmDevConstruct` to `shDevConstruct`, `mmConnRtcpConstruct` to `shConnRtcpConstruct`.
+- The `Add auth account` log line (printed on every REGISTER at trace level above 3) loses `, auth_passwd=%s`: zero bytes replace the field, so the format ends before the password argument.
 
 ## What `capn_stub.c` provides
 
