@@ -270,9 +270,9 @@ end
 local function status_of(user_name)
   for _, name in ipairs(device_names) do
     if device_users[name] == user_name then
-      local base = "rpc.mmpbx.rvsipdev." .. name .. "."
+      local base = "rpc.mmpbx.rvsipdev.@" .. name .. "."
       local rpc = proxy.get(base .. "registered", base .. "clientAddress",
-                            "rpc.mmpbx.device." .. name .. ".profileUsable") or {}
+                            "rpc.mmpbx.device.@" .. name .. ".profileUsable") or {}
       return rpc[1] and rpc[1].value or "", rpc[2] and rpc[2].value or "", rpc[3] and rpc[3].value or ""
     end
   end

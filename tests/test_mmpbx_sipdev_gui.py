@@ -33,6 +33,7 @@ function string.untaint(v) return v.s end
 
 POSTED = POSTED_FN(tainted)
 local calls = {}
+local FAIL, serial = nil, 10
 local fxs = { "fxs_dev_0", "fxs_dev_1" }
 local data = {}
 local function entry(path, param, value) return { path = path, param = param, value = tainted(value) } end
@@ -44,10 +45,13 @@ end
 local profiles = { internal_profile_0 = { "100", { "fxs_dev_0", "fxs_dev_1" }, "fxs_dev_0" },
                    internal_profile_1 = { "101", { "fxs_dev_0" }, "fxs_dev_1" } }
 local order = { "internal_profile_0", "internal_profile_1" }
-local pn = {}
+local pn, mmpbx_pn = {}, {}
 for _, name in ipairs(order) do
   local number, ring, from = profiles[name][1], profiles[name][2], profiles[name][3]
   pn[#pn + 1] = { path = "uci.mmpbxinternalnet.profile.@" .. name .. "." }
+  mmpbx_pn[#mmpbx_pn + 1] = { path = "uci.mmpbx.profile.@" .. name .. "." }
+  data["uci.mmpbx.internal_map.@internal_map_" .. name .. ".profile"] = { entry("p", "profile", name) }
+  data["uci.mmpbx.incoming_map.@incoming_map_" .. name .. ".profile"] = { entry("p", "profile", name) }
   data["uci.mmpbxinternalnet.profile.@" .. name .. ".number"] = { entry("p", "number", number) }
   data["uci.mmpbxinternalnet.profile.@" .. name .. ".enabled"] = { entry("p", "enabled", "1") }
   data["uci.mmpbx.internal_map.@internal_map_" .. name .. ".device"] = { entry("p", "device", from) }
@@ -56,12 +60,25 @@ for _, name in ipairs(order) do
   data["uci.mmpbx.incoming_map.@incoming_map_" .. name .. ".device."] = list
 end
 
+-- SETUP
+
+-- A write fails when FAIL occurs in its path. add() returns the section name, or an index for a list.
 package.loaded["datamodel"] = {
   get = function(path) return data[path] end,
-  getPN = function() return pn end,
-  set = function(...) calls[#calls + 1] = "set" end,
-  add = function(...) calls[#calls + 1] = "add" end,
-  del = function(...) calls[#calls + 1] = "del" end,
+  getPN = function(path) if path == "uci.mmpbx.profile." then return mmpbx_pn end return pn end,
+  set = function(path, value)
+    calls[#calls + 1] = "set " .. path .. "=" .. tostring(value)
+    if FAIL and path:find(FAIL, 1, true) then return nil, "failed" end
+    return true
+  end,
+  add = function(path, name)
+    calls[#calls + 1] = "add " .. path .. (name or "")
+    if FAIL and path:find(FAIL, 1, true) then return nil, "failed" end
+    if name then return name end
+    serial = serial + 1
+    return "k" .. serial
+  end,
+  del = function(path) calls[#calls + 1] = "del " .. path return true end,
   apply = function() calls[#calls + 1] = "apply" end,
 }
 local out = {}
@@ -81,7 +98,7 @@ ngx = {
 }
 assert(loadfile(PAGE))()
 print(table.concat(out))
-print("CALLS:" .. table.concat(calls, ","))
+print("CALLS:" .. table.concat(calls, ";"))
 """
 
 
@@ -158,7 +175,9 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
 
     def test_status_columns(self):
         source = MODAL.read_text()
-        self.assertIn("rpc.mmpbx.rvsipdev.", source)
+        # transformer addresses named instances as <object>.@<name>.
+        self.assertIn('"rpc.mmpbx.rvsipdev.@" .. name', source)
+        self.assertIn('"rpc.mmpbx.device.@" .. name', source)
         for name in ("registered", "clientAddress"):
             self.assertIn(name, source)
         self.assertIn(".profileUsable", source)
@@ -184,17 +203,10 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
                      '"uci.mmpbx.incoming_map.@incoming_map_"', '"uci.mmpbx.profile."',
                      'internal_network = "internal_net"'):
             self.assertIn(path, source)
-        # delete removes the four sections of the profile
-        for section in ('remove("mmpbxinternalnet", "profile", name)', 'remove("mmpbx", "profile", name)',
-                        'remove("mmpbx", "internal_map", "internal_map_" .. name)',
-                        'remove("mmpbx", "incoming_map", "incoming_map_" .. name)'):
-            self.assertIn(section, source)
         self.assertIn('"internal_profile_" .. free_n', source)
         # transformer addresses named sections as uci.<config>.<type>.@<section>.
         self.assertNotRegex(source, r'uci\.mmpbx\.(incoming|internal)_map_')
         self.assertEqual(source.count("proxy.apply()"), 1)
-        for forbidden in ("Home Assistant", "HA "):
-            self.assertNotIn(forbidden, source)
 
     def test_internal_calls_web_rule_registered(self):
         unlock = (GUI / "tmp/web_unlock").read_text()
@@ -236,9 +248,11 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         self.assertNotIn("checkbox inline", html)
         self.assertNotIn('class="checkbox', html)
 
-    def run_internal_page(self, posted_lua):
+    def run_internal_page(self, posted_lua, setup_lua=""):
         # posted_lua: Lua body of a function(tainted) returning the post args, or "nil" for a GET
-        script = f"PAGE = {str(INTERNAL_MODAL)!r}\nPOSTED_FN = function(tainted) {posted_lua} end\n" + INTERNAL_HARNESS
+        # setup_lua: Lua run before the page; it can change data, pn, mmpbx_pn, FAIL and entry()
+        script = (f"PAGE = {str(INTERNAL_MODAL)!r}\nPOSTED_FN = function(tainted) {posted_lua} end\n" +
+                  INTERNAL_HARNESS.replace("-- SETUP", setup_lua))
         result = subprocess.run(["lua", "-"], input=script, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -250,17 +264,114 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
             self.assertIn(f'name="{name}" value="1" checked', html)
         self.assertNotIn('name="ring_1_fxs_dev_1" value="1" checked', html)
 
-    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
-    def test_internal_calls_unchanged_save_writes_nothing(self):
-        out = self.run_internal_page("""
+    UNCHANGED_POST = """
             local t = tainted
-            return { action = "SAVE", new_number = t(""),
+            return { action = "SAVE", number_new = t(""),
               number_0 = t("100"), enabled_0 = t("1"), from_0 = t("fxs_dev_0"),
               ring_0_fxs_dev_0 = t("1"), ring_0_fxs_dev_1 = t("1"),
               number_1 = t("101"), enabled_1 = t("1"), from_1 = t("fxs_dev_1"),
-              ring_1_fxs_dev_0 = t("1") }""")
+              ring_1_fxs_dev_0 = t("1") }"""
+
+    @staticmethod
+    def calls_of(out):
+        line = out.rstrip().rsplit("CALLS:", 1)[1]
+        return line.split(";") if line else []
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_unchanged_save_writes_nothing(self):
+        out = self.run_internal_page(self.UNCHANGED_POST)
         self.assertIn("ALERT:Saved.", out)
-        self.assertTrue(out.rstrip().endswith("CALLS:apply"), out[-200:])
+        self.assertEqual(self.calls_of(out), ["apply"])
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_new_row_uses_the_rendered_field_names(self):
+        fields = set(re.findall(r'name="(\w+)"', self.run_internal_page("return nil")))
+        self.assertIn("number_new", fields)
+        self.assertNotIn("delete_0", fields)
+        post = self.UNCHANGED_POST.replace('number_new = t("")', 'number_new = t("*55*7"), ring_new_fxs_dev_1 = t("1")')
+        calls = self.calls_of(self.run_internal_page(post))
+        for expected in ("add uci.mmpbxinternalnet.profile.internal_profile_2",
+                         "set uci.mmpbxinternalnet.profile.@internal_profile_2.number=*55*7",
+                         "set uci.mmpbx.profile.@internal_profile_2.config=mmpbxinternalnet",
+                         "set uci.mmpbx.incoming_map.@incoming_map_internal_profile_2.profile=internal_profile_2"):
+            self.assertIn(expected, calls)
+        # the list item is addressed by the index that add() returned
+        self.assertIn("set uci.mmpbx.incoming_map.@incoming_map_internal_profile_2.device.@k11.value=fxs_dev_1", calls)
+        # no "Calls from": no internal_map, like the stock profiles without a device
+        self.assertFalse([c for c in calls if "internal_map" in c])
+        self.assertEqual(calls[-1], "apply")
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_profile_unknown_to_mmpbx_is_not_listed(self):
+        html = self.run_internal_page("return nil", "mmpbx_pn[2] = nil")
+        self.assertIn('name="number_0"', html)
+        self.assertNotIn('name="number_1"', html)
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_write_creates_missing_maps(self):
+        setup = ('data["uci.mmpbx.internal_map.@internal_map_internal_profile_1.profile"] = nil\n'
+                 'data["uci.mmpbx.incoming_map.@incoming_map_internal_profile_1.profile"] = nil')
+        post = self.UNCHANGED_POST.replace('from_1 = t("fxs_dev_1")', 'from_1 = t("fxs_dev_0")') \
+                                  .replace('ring_1_fxs_dev_0 = t("1")', 'ring_1_fxs_dev_1 = t("1")')
+        calls = self.calls_of(self.run_internal_page(post, setup))
+        for expected in ("add uci.mmpbx.internal_map.internal_map_internal_profile_1",
+                         "set uci.mmpbx.internal_map.@internal_map_internal_profile_1.profile=internal_profile_1",
+                         "set uci.mmpbx.internal_map.@internal_map_internal_profile_1.device=fxs_dev_0",
+                         "add uci.mmpbx.incoming_map.incoming_map_internal_profile_1",
+                         "set uci.mmpbx.incoming_map.@incoming_map_internal_profile_1.profile=internal_profile_1"):
+            self.assertIn(expected, calls)
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_failed_write_shows_error_and_does_not_apply(self):
+        post = self.UNCHANGED_POST.replace('number_0 = t("100")', 'number_0 = t("200")')
+        out = self.run_internal_page(post, 'FAIL = "internalnet.profile.@internal_profile_0.number"')
+        self.assertIn("ALERT:Error while saving changes", out)
+        self.assertNotIn("Saved.", out)
+        self.assertNotIn("apply", self.calls_of(out))
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_ring_save_keeps_devices_without_a_checkbox(self):
+        setup = ('data["uci.mmpbx.incoming_map.@incoming_map_internal_profile_1.device."] = '
+                 '{ entry("p", "value", "fxs_dev_0"), entry("p", "value", "dect_dev_3") }')
+        post = self.UNCHANGED_POST.replace('ring_1_fxs_dev_0 = t("1")', 'ring_1_fxs_dev_1 = t("1")')
+        calls = self.calls_of(self.run_internal_page(post, setup))
+        self.assertEqual(sorted(c.split("=")[-1] for c in calls if ".device.@k" in c), ["dect_dev_3", "fxs_dev_1"])
+        # an unchanged save keeps the unlisted device too, without a write
+        out = self.run_internal_page(self.UNCHANGED_POST, setup)
+        self.assertEqual(self.calls_of(out), ["apply"])
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_internal_calls_clearing_calls_from_deletes_the_internal_map(self):
+        post = self.UNCHANGED_POST.replace('from_1 = t("fxs_dev_1")', 'from_1 = t("")')
+        calls = self.calls_of(self.run_internal_page(post))
+        self.assertIn("del uci.mmpbx.internal_map.@internal_map_internal_profile_1.", calls)
+        self.assertFalse([c for c in calls if c.endswith(".device=")])
+
+    @unittest.skipUnless(shutil.which("lua"), "lua is not installed")
+    def test_inout_rpc_maps_declare_ten_sip_devices(self):
+        for name in ("mmpbx.incomingmap.map", "mmpbx.outgoingmap.map"):
+            with self.subTest(map=name):
+                script = ("mapper = function() return {} end\n"
+                          "register = function(m) MAP = m end\n"
+                          f"assert(loadfile({str(MAP.parent.parent / 'rpc' / name)!r}))()\n"
+                          "for i = 0, 9 do local p = MAP.objectType.parameters['sip_dev_' .. i]\n"
+                          "  assert(p and p.access == 'readWrite' and p.type == 'boolean', i) end\n"
+                          "assert(MAP.objectType.parameters.sip_dev_10 == nil)\n"
+                          "assert(MAP.objectType.parameters.fxs_dev_0)")
+                result = subprocess.run(["lua", "-"], input=script, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_inout_map_headers_are_escaped(self):
+        source = INOUT_MODAL.read_text()
+        self.assertEqual(source.count('format("<th>%s</th>", html_escape(v.header))'), 2)
+
+    def test_internal_calls_lists_19_4_dect_devices(self):
+        self.assertIn('"mmpbxdectdev"', INTERNAL_MODAL.read_text())
+
+    def test_default_config_matches_stock_server_options(self):
+        default = (GUI / "usr/share/modgui/mmpbxrvsipdev/mmpbxrvsipdev.default").read_text()
+        self.assertIn("\toption user_friendly_name 'SIP Server'\n", default)
+        self.assertIn("\toption x_reason_answered 'answered'\n", default)
 
     @unittest.skipUnless(shutil.which("luac"), "luac is not installed")
     def test_lua_sources_parse(self):

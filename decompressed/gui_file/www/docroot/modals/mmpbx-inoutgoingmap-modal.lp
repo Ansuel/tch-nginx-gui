@@ -219,7 +219,7 @@ local incoming_map_table = { "<div class=\"control-group\"> <table class=\"table
 			    "<thead><tr>"
 			  }
 for _,v in ipairs(incoming_outgoing_map_columns) do
-    incoming_map_table[#incoming_map_table + 1] = format("<th>%s</th>", v.header)
+    incoming_map_table[#incoming_map_table + 1] = format("<th>%s</th>", html_escape(v.header))
 end
 incoming_map_table[#incoming_map_table + 1] = "</tr></thead>"
 
@@ -247,7 +247,7 @@ local outgoing_map_table = { "<div class=\"control-group\"> <table class=\"table
 			    "<thead><tr>"
 			  }
 for _,v in ipairs(incoming_outgoing_map_columns) do
-    outgoing_map_table[#outgoing_map_table + 1] = format("<th>%s</th>", v.header)
+    outgoing_map_table[#outgoing_map_table + 1] = format("<th>%s</th>", html_escape(v.header))
 end
 outgoing_map_table[#outgoing_map_table + 1] = "</tr></thead>"
 

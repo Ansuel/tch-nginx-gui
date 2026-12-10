@@ -215,7 +215,7 @@ sync_devices() {
 
 # One lock for both actions; the kernel drops it when the process dies.
 case "$1" in
-  sync|state) exec 9>/var/lock/mmpbx_sipdev.lock; flock 9 ;;
+  sync|state) exec 9>/var/lock/mmpbx_sipdev.lock; flock 9 || { log "cannot take the lock"; exit 1; } ;;
 esac
 
 case "$1" in

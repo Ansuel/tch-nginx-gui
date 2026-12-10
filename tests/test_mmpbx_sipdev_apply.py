@@ -38,7 +38,7 @@ ubus() { echo "ubus:$*" >&3; [ "$HEALTH" = ok ]; }
 logger() { echo "log:$*" >&3; }
 uname() { case "$1" in -m) echo "$ARCH" ;; -r) echo "$KERNEL" ;; esac; }
 sleep() { :; }
-flock() { echo "flock:$*" >&3; }
+flock() { echo "flock:$*" >&3; [ -z "$FLOCK_FAIL" ]; }
 # A restart publishes the next states; HEALTH_SEQ gives the ubus result of each restart in turn.
 mmpbxd_service() {
  echo "mmpbxd:$*" >&3
@@ -81,7 +81,7 @@ class MmpbxSipdevApply(unittest.TestCase):
                          ('/etc/init.d/mmpbxd', 'mmpbxd_service')):
             self.assertIn(old, source)  # the longer rom path goes first
             source = source.replace(old, new)
-        defaults = dict(SWITCH='1', HEALTH='ok', ARCH='armv7l', KERNEL='4.1.52-rt', MMPBX=MMPBX, SIPDEV='', FAIL_MV='', FAIL_CP='',
+        defaults = dict(SWITCH='1', HEALTH='ok', ARCH='armv7l', KERNEL='4.1.52-rt', MMPBX=MMPBX, SIPDEV='', FAIL_MV='', FAIL_CP='', FLOCK_FAIL='',
                         RESTART_STATES='STOPPING RUNNING', HEALTH_SEQ='', STATE_FILE=r + '/state')
         Path(defaults['STATE_FILE']).write_text('RUNNING\n')  # stale state before the restart
         defaults.update(env)
@@ -130,6 +130,15 @@ class MmpbxSipdevApply(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(calls[0], 'flock:9')
                 self.assertEqual(calls.count('flock:9'), 1)
+
+    def test_failed_lock_stops_without_touching_anything(self):
+        for action in ('state', 'sync'):
+            with self.subTest(action=action):
+                result, calls = self.run_script(action, FLOCK_FAIL='1')
+                self.assertEqual(result.returncode, 1)
+                self.assertTrue([c for c in calls if c.startswith('log:') and 'lock' in c], calls)
+                self.assertFalse([c for c in calls if c.startswith(('uci:', 'cp:', 'mmpbxd:', 'rm:', 'mv:'))
+                                  and 'get modgui.var' not in c], calls)
 
     def test_usage_error_takes_no_lock(self):
         result, calls = self.run_script('bogus')
