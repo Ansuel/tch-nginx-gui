@@ -223,6 +223,12 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         source = MODAL.read_text()
         self.assertIn("string.untaint(entry.path)", source)
 
+    def test_internal_calls_reveals_save_button_for_table_inputs(self):
+        source = INTERNAL_MODAL.read_text()
+        self.assertIn('$("#internalcalls input, #internalcalls select").on("change"', source)
+        self.assertIn(r'''$(\'#internalcalls input[type="text"]\').on("input"''', source)
+        self.assertEqual(source.count('$("#modal-changes").delay(350).fadeIn(300);'), 2)
+
     def run_internal_page(self, posted_lua):
         # posted_lua: Lua body of a function(tainted) returning the post args, or "nil" for a GET
         script = f"PAGE = {str(INTERNAL_MODAL)!r}\nPOSTED_FN = function(tainted) {posted_lua} end\n" + INTERNAL_HARNESS

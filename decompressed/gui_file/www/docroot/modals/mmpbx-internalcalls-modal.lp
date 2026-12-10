@@ -286,5 +286,18 @@ ngx.print('\
     </fieldset>\
   </form>\
 </div>\
+<script>\
+$(function () {\
+    // main JS reveals the Save button only for inputs outside a table: this page is all table\
+    $("#internalcalls input, #internalcalls select").on("change", function () {\
+        $("#modal-no-change").fadeOut(300);\
+        $("#modal-changes").delay(350).fadeIn(300);\
+    });\
+    $(\'#internalcalls input[type="text"]\').on("input", function () {\
+        $("#modal-no-change").fadeOut(300);\
+        $("#modal-changes").delay(350).fadeIn(300);\
+    });\
+});\
+</script>\
 \
 '); ngx.print( ui_helper.createFooter() )
