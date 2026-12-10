@@ -229,6 +229,13 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
         self.assertIn(r'''$(\'#internalcalls input[type="text"]\').on("input"''', source)
         self.assertEqual(source.count('$("#modal-changes").delay(350).fadeIn(300);'), 2)
 
+    def test_internal_calls_table_has_no_checkbox_class(self):
+        # main JS delegates "table .checkbox" change to a TABLE-MODIFY post that reverts the click
+        self.assertNotIn('class="checkbox', INTERNAL_MODAL.read_text())
+        html = self.run_internal_page("return nil")
+        self.assertNotIn("checkbox inline", html)
+        self.assertNotIn('class="checkbox', html)
+
     def run_internal_page(self, posted_lua):
         # posted_lua: Lua body of a function(tainted) returning the post args, or "nil" for a GET
         script = f"PAGE = {str(INTERNAL_MODAL)!r}\nPOSTED_FN = function(tainted) {posted_lua} end\n" + INTERNAL_HARNESS

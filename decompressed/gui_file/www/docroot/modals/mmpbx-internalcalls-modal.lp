@@ -239,7 +239,7 @@ local function ring_boxes(key, selected)
   end
   local html = {}
   for _, dev in ipairs(devices) do
-    html[#html + 1] = '<label class="checkbox inline">' .. checkbox("ring_" .. key .. "_" .. dev[1], on[dev[1]]) ..
+    html[#html + 1] = '<label class="inline" style="display:inline-block;margin-right:10px">' .. checkbox("ring_" .. key .. "_" .. dev[1], on[dev[1]]) ..
       html_escape(dev[2]) .. '</label>'
   end
   return table.concat(html)
