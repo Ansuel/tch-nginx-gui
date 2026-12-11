@@ -128,9 +128,9 @@ local devices_filter = function(data)
   if data["FirewallZone"] == "LAN" then
       if data["InterfaceType"] == "wireless" then
           data["InterfaceType_img"] = "<div><img align='middle' src='/img/wifi_all.png'></div>"
-          if match(data["L2Interface"], "^wl0") or data["Radio"] == "radio_2G" then
+          if match(data["L2Interface"] or "", "^wl0") or data["Radio"] == "radio_2G" then
               data["InterfaceType"] = "2.4GHz"
-          elseif match(data["L2Interface"], "^wl1") or data["Radio"] == "radio_5G" then
+          elseif match(data["L2Interface"] or "", "^wl1") or data["Radio"] == "radio_5G" then
               data["InterfaceType"] = "5GHz"
           end
       else
@@ -207,7 +207,7 @@ local agent_devices_options = {
   basepath = "rpc.multiap.device."
 }
 
-function deepcopy(orig)
+local function deepcopy(orig)
     local orig_type = type(orig)
     local copy
     if orig_type == 'table' then
@@ -242,19 +242,23 @@ local doNotSteerEnabled = proxy.get(doNotSteerPath)
 local showDoNotSteer = post_helper.getVariantValue(variantHelper, "doNotSteer")
 doNotSteerEnabled = doNotSteerEnabled and doNotSteerEnabled[1] and doNotSteerEnabled[1].value or "0"
 if doNotSteerEnabled ~= "1" or not showDoNotSteer then
-  for index, data in pairs(devices_columns) do
-    if data.name == "do_not_steer" then
+  for index = #devices_columns, 1, -1 do
+    if devices_columns[index].name == "do_not_steer" then
       table.remove(devices_columns, index)
     end
   end
 end
 
 local tod_rule = false
-for k,v in ipairs(proxy.getPN("uci.tod.timer.", true) or {}) do
+for _, v in ipairs(proxy.getPN("uci.tod.timer.", true) or {}) do
   local key = match(v.path, "%@%l+(%w+)")
-  local ssid = proxy.get("uci.tod.ap.@ap"..key..".ssid") and proxy.get("uci.tod.ap.@ap"..key..".ssid")[1].value
-  if ssid == "all" and proxy.get("uci.tod.action.@action"..key..".enabled")[1].value == "0" then
-    tod_rule = true
+  if key then
+    local ssid = proxy.get("uci.tod.ap.@ap"..key..".ssid")
+    local enabled = proxy.get("uci.tod.action.@action"..key..".enabled")
+    if ssid and ssid[1] and ssid[1].value == "all"
+       and enabled and enabled[1] and enabled[1].value == "0" then
+      tod_rule = true
+    end
   end
 end
 local apList = {}
@@ -292,11 +296,13 @@ local function isChecked(mac)
 end
 
 --Find Mac in mulitap
-local multiapData = content_helper.convertResultToObject("rpc.multiap.device.",proxy.get("rpc.multiap.device."))
+local multiapData = content_helper.convertResultToObject("rpc.multiap.device.",proxy.get("rpc.multiap.device.")) or {}
 local function checkMACinMAP(mac)
+  mac = mac and tostring(mac):lower() or ""
+  if mac == "" then return false end
   for _, v in pairs(multiapData) do
     for _, w in pairs(v) do
-      if w:match(mac) then
+      if type(w) == "string" and w:lower():find(mac, 1, true) then
         return true
       end
     end
@@ -308,22 +314,26 @@ end
 if ngx.var.request_method == "POST" then
   local postArgs = ngx.req.get_post_args()
   if postArgs.action == "doNotSteer" then
-    local mac = untaint(postArgs.macAddress)
-    local checkBoxValue = untaint(postArgs.checkedOrNot)
-    if tonumber(checkBoxValue) == 0 then
-      -- Do Not Steer is unchecked , So deleting the mac address from the list
-      for index, param in pairs(steerMac) do
-        if param.value == mac then
-          proxy.del(format(steerPath .."@%s.", index))
-          break
+    local mac = postArgs.macAddress and untaint(postArgs.macAddress) or ""
+    local checkBoxValue = postArgs.checkedOrNot and untaint(postArgs.checkedOrNot)
+    if mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then
+      if tonumber(checkBoxValue) == 0 then
+        -- Do Not Steer is unchecked , So deleting the mac address from the list
+        for index, param in pairs(steerMac) do
+          if param.value == mac then
+            proxy.del(format(steerPath .."@%s.", index))
+            break
+          end
+        end
+      elseif tonumber(checkBoxValue) == 1 and isChecked(mac) == "0" then
+        -- Do Not Steer is checked , So adding the mac address to the list
+        local index = proxy.add(steerPath)
+        if index then
+          proxy.set({[format(steerPath .."@%s.value", index)] = mac})
         end
       end
-    elseif tonumber(checkBoxValue) == 1 then
-      -- Do Not Steer is checked , So adding the mac address to the list
-      local index, err = proxy.add(steerPath)
-      proxy.set({[format(steerPath .."@%s.value", index)] = mac})
+      proxy.apply()
     end
-    proxy.apply()
   end
 end
 
@@ -394,8 +404,9 @@ ngx.print(ui_helper.createHeader(T"EasyMesh Info", false, true))
             end
             local html={}
             local internal_sta_count = 0
-	    local internal_agent_MAC = proxy.get("uci.multiap.agent.macaddress")[1].value or ""
-            local MultiAP = content_helper.convertResultToObject("rpc.multiap.device.",proxy.get("rpc.multiap.device."))
+	    local agentMacValue = proxy.get("uci.multiap.agent.macaddress")
+            local internal_agent_MAC = agentMacValue and agentMacValue[1] and agentMacValue[1].value or ""
+            local MultiAP = multiapData
             local staList = content_helper.convertResultToObject("rpc.multiap.sta.",proxy.get("rpc.multiap.sta."))
             local devicesList = content_helper.convertResultToObject(devices_options.basepath, proxy.get(devices_options.basepath))
             for _, sta_x in pairs(staList) do
@@ -449,7 +460,7 @@ ngx.print(ui_helper.createHeader(T"EasyMesh Info", false, true))
                 local intfMAC = ""
                 if not  post_helper.getVariantValue(variantHelper, "ShowWiFiDevicesWithoutHostManager") then
                   for _, dev in ipairs(devicesList) do
-                    for intf in string.gmatch(v.local_interfaces, '([^,]+)') do
+                    for intf in string.gmatch(v.local_interfaces or "", '([^,]+)') do
                       if dev.MACAddress == intf then
                         intfMAC = intf
                         agent_name = dev.FriendlyName
@@ -463,8 +474,10 @@ ngx.print(ui_helper.createHeader(T"EasyMesh Info", false, true))
                     if value[2] and value[2] == agent_MAC then
                       value[3] = value[3] and value[3] or ""      --IPv4 Address
                       value[4] = value[4] and value[4] or ""      --IPv6Address
+                      value[5] = value[5] or ""
+                      value[6] = value[6] or ""
                       value[5] = match(value[5], "WiFi%p5G%pL") == "WiFi-5G-L" and "5GHz-Low" or match(value[5], "WiFi%p5G%pH") == "WiFi-5G-H" and "5GHz-High" or match(value[5], "WiFi%p2") == "WiFi-2" and "2.4GHz" or value[5]
-                      value[6] = value[5] == "Ethernet" and "NA" or value[5]=="Unknown" and "" or value[6].."dBm"    --RSSI
+                      value[6] = value[5] == "Ethernet" and "NA" or value[5]=="Unknown" and "" or (value[6] ~= "" and value[6].."dBm" or "NA")    --RSSI
                       value[7] = value[7] and value[7] ~= "" and convertPhyRate(value[7], true).." / "..convertPhyRate(value[7], true) or ""     --Download/Upload link rate
                       agent_details[#agent_details+1] = agent_devices_data[index]
                       local bytesReceived = proxy.get(format("rpc.multiap.device.@%s.BackhaulBytesReceived", agent_MAC))
@@ -486,7 +499,7 @@ ngx.print(ui_helper.createHeader(T"EasyMesh Info", false, true))
                       value[3] = value[3] and value[3] ~= "" and convertPhyRate(value[3], true).." / "..convertPhyRate(value[3], true) or ""
                       local bytesReceived = proxy.get(format("rpc.multiap.device.@%s.BackhaulBytesReceived", agent_MAC))
                       bytesReceived = bytesReceived and bytesReceived[1].value and bytesReceived[1].value ~= "" and convertData(bytesReceived[1].value) or "NA"
-                      value[4] = value[4] and value[4] ~= "" and convertData(value[4]) or "NA".." / "..bytesReceived     --Tx/Rx Data
+                      value[4] = (value[4] and value[4] ~= "" and convertData(value[4]) or "NA").." / "..bytesReceived     --Tx/Rx Data
                       for _, sta_v in ipairs(staList) do     --To calculate dl_mac_rate and ul_mac_rate of wireless extender
                         if intfMAC == sta_v.mac then
                           value[3] = sta_v.dl_mac_rate and sta_v.dl_mac_rate ~= "" and sta_v.ul_mac_rate and sta_v.ul_mac_rate ~= "" and convertPhyRate(sta_v.dl_mac_rate, true) .. " / " .. convertPhyRate(sta_v.ul_mac_rate, true)

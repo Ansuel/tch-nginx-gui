@@ -83,6 +83,31 @@ local function get_all_aps(cursor, config, section)
 	return ap_list
 end
 
+-- Band steering (bandsteer_id on the AP) must survive a scheduled wifi OFF/ON cycle:
+-- remember it when the schedule starts and put it back when the schedule stops,
+-- otherwise a disabled band steering can come back "on" after the wifi restarts.
+local function handle_bandsteer_id(operation, ap_name, ap_section, action_name, cursor, logger)
+	local backup_option = ap_name .. "_" .. action_name .. "_orig_bandsteer_id"
+	local tod_section = ap_section['.name']
+	local current = cursor:get("wireless", ap_name, "bandsteer_id")
+
+	if operation == "backup_and_set" then
+		if current and current ~= "" then
+			cursor:set("tod", tod_section, backup_option, current)
+		end
+	elseif operation == "remove_and_restore" then
+		local saved = ap_section[backup_option]
+		if saved and saved ~= "" then
+			if current ~= saved then
+				logger:debug("restoring bandsteer_id of " .. ap_name .. ": " .. tostring(current) .. " -> " .. saved)
+				cursor:set("wireless", ap_name, "bandsteer_id", saved)
+				need_to_reload = true
+			end
+			cursor:set("tod", tod_section, backup_option, "")
+		end
+	end
+end
+
 -- execute the operation: "backup and set" or "restore and remove"
 local function execute_operation(operation, ap_name, ap_section, action_name, is_all, cursor, logger)
 	local value_to_operate, value_in_wireless
@@ -149,7 +174,7 @@ local function execute_operation(operation, ap_name, ap_section, action_name, is
 
 				-- update wireless when values differ between wireless and to_operate
 				if value_in_wireless ~= value_to_operate then
-					logger:debug("values differ between wireless and to_operate: " .. value_in_wireless .. " and " .. value_to_operate)
+					logger:debug("values differ between wireless and to_operate: " .. tostring(value_in_wireless) .. " and " .. tostring(value_to_operate))
 					cursor:set("wireless", ap_name, option, value_to_operate)
 					if option == "state" then
 						local radio_name = "radio_2G"
@@ -169,7 +194,9 @@ local function execute_operation(operation, ap_name, ap_section, action_name, is
 			end -- if value_in_wireless
 		end -- if is_to_operate
 	end -- for option, value...
-
+	
+	handle_bandsteer_id(operation, ap_name, ap_section, action_name, cursor, logger)
+	
 	return true
 end
 

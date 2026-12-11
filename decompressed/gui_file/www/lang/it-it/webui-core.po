@@ -4930,3 +4930,12 @@ msgstr "limiti applicati su %s"
 
 msgid "enter a number of Mbit/s between 0.01 and 10000, or leave it empty for no limit"
 msgstr "inserisci un valore in Mbit/s compreso tra 0.01 e 10000, oppure lascia il campo vuoto per non impostare alcun limite"
+
+msgid "EasyMesh role saved. Check topology to verify agent registration."
+msgstr "Ruolo EasyMesh salvato. Controlla la topologia per verificare la registrazione dell'agente."
+
+msgid "No extenders connected"
+msgstr "Nessun extender collegato"
+
+msgid "Agent connection"
+msgstr "Connessione agente"

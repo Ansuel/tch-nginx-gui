@@ -83,6 +83,13 @@ function M.set_role(role)
     if ok and state and state[1] and state[1].value ~= nil then
       values["uci.wireless.wifi-bandsteer.@bs0.state"] = "0"
     end
+    -- The Wi-Fi page reads the on/off state of band steering from bandsteer_id.
+    for _, ap in ipairs({"ap0", "ap1"}) do
+      local apPath = "uci.wireless.wifi-ap.@" .. ap .. ".bandsteer_id"
+      local okId, cur = pcall(proxy.get, apPath)
+      local id = okId and cur and cur[1] and cur[1].value
+      if id and id ~= "" and id ~= "off" then values[apPath] = "off" end
+    end
   end
   local ok, err = proxy.set(values)
   if not ok then return nil, err end
