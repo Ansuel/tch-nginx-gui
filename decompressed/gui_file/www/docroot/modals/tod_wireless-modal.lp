@@ -258,7 +258,10 @@ local function onDelete(success)
   
   if wifiTodList then
 	for i,v in ipairs(wifiTodList) do
-		delObject[#delObject+1] = format("uci.tod.ap.@%s.",proxy.get(v.path.."value")[1].value)
+		local apv = proxy.get(v.path.."value")
+		if apv and apv[1] then
+			delObject[#delObject+1] = format("uci.tod.ap.@%s.", apv[1].value)
+		end
 	end
   end
 

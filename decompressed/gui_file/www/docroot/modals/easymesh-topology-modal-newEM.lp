@@ -39,9 +39,11 @@ end
 
 local isExtender = post_helper.getVariantValue(variantHelper, "ShowTopologyWithoutHostManager")
 
+local hostnameData = proxy.get("uci.system.system.@system[0].hostname")
+local hostnameValue = hostnameData and hostnameData[1] and hostnameData[1].value or "Gateway"
 local devices = {
   type = "gateway",
-  name = untaint(proxy.get("uci.system.system.@system[0].hostname")[1].value),
+  name = untaint(hostnameValue),
   -- bssid2g = string.upper(untaint(proxy.get("sys.class.net.@wl0.address")[1].value)),
   -- bssid5g = string.upper(untaint(proxy.get("sys.class.net.@wl1.address")[1].value)),
   hostNumber = 0,
@@ -746,11 +748,15 @@ local function SVGFor(devices)
 end
 
 local tod_rule = false
-for k,v in ipairs(proxy.getPN("uci.tod.timer.", true)) do
+for _, v in ipairs(proxy.getPN("uci.tod.timer.", true) or {}) do
   local key = match(v.path, "%@%l+(%w+)")
-  local ssid = proxy.get("uci.tod.ap.@ap"..key..".ssid") and proxy.get("uci.tod.ap.@ap"..key..".ssid")[1].value
-  if ssid == "all" and proxy.get("uci.tod.action.@action"..key..".enabled")[1].value == "0" then
-    tod_rule = true
+  if key then
+    local ssid = proxy.get("uci.tod.ap.@ap"..key..".ssid")
+    local enabled = proxy.get("uci.tod.action.@action"..key..".enabled")
+    if ssid and ssid[1] and ssid[1].value == "all"
+       and enabled and enabled[1] and enabled[1].value == "0" then
+      tod_rule = true
+    end
   end
 end
 
