@@ -205,12 +205,12 @@ local function get_datausage_section(interface)
   tinsert(html, ui_helper.createInputSelect(T"Network Interface", "selected_interface", page.wan_interfaces, page.datausage_interface, interface_class))
 
   tinsert(html, ui_helper.createSwitch(T"Data Usage Monitoring", "datausage_monitor_enabled", page.content["datausage_monitor_enabled"]))
-  tinsert(html, '<div data-bind="visible: dataUsageEnabled() == true">')
+  tinsert(html, '<div id="du-box-enabled" data-bind="visible: dataUsageEnabled() == true">')
 
   tinsert(html, '<table id="datausage"><tr><th></th><th>' .. T"Uplink" .. '</th><td rowspan="3" style="background-repeat: no-repeat;" class="datausage_image"></td><th>' .. T"Downlink" .. '</th></tr>')
-  tinsert(html, '<tr><td class="control-label datausage_header" style="width:60px;">' .. T"Current" .. '</td><td data-bind="text: txBitRate" class="datausage"></td><td data-bind="text: rxBitRate" class="datausage"></td></tr>')
-  tinsert(html, '<tr><td class="control-label datausage_header" style="width:60px;">' .. T"Total" .. '</td><td data-bind="text: txVolumeTotal" class="datausage"></td><td data-bind="text: rxVolumeTotal" class="datausage"></td></tr></table>')
-  tinsert(html, '<div class="control-group"><label class="control-label">' .. T"Total Volume" .. ': </label><div class="controls"><span class= "span2 simple-desc" data-bind="text: volumeTotal"></span></div></div>')
+  tinsert(html, '<tr><td class="control-label datausage_header" style="width:60px;">' .. T"Current" .. '</td><td id="du-tx-rate" data-bind="text: txBitRate" class="datausage"></td><td id="du-rx-rate" data-bind="text: rxBitRate" class="datausage"></td></tr>')
+  tinsert(html, '<tr><td class="control-label datausage_header" style="width:60px;">' .. T"Total" .. '</td><td id="du-tx-total" data-bind="text: txVolumeTotal" class="datausage"></td><td id="du-rx-total" data-bind="text: rxVolumeTotal" class="datausage"></td></tr></table>')
+  tinsert(html, '<div class="control-group"><label class="control-label">' .. T"Total Volume" .. ': </label><div class="controls"><span id="du-volume" class= "span2 simple-desc" data-bind="text: volumeTotal"></span></div></div>')
   tinsert(html, "<legend>" .. T"Limits" .. "</legend>")
   local datausage_cycle_reset_day_settings = {
     input = {
@@ -219,7 +219,7 @@ local function get_datausage_section(interface)
   }
   tinsert(html, ui_helper.createInputText(T"Monthly Reset Day" .. ":", "datausage_cycle_reset_day", page.content["datausage_cycle_reset_day"], datausage_cycle_reset_day_settings, helpmsg["datausage_cycle_reset_day"]))
   tinsert(html, ui_helper.createSwitch(T"Enable Warning", "datausage_threshold_enabled", page.content["datausage_threshold_enabled"]))
-  tinsert(html, '<div data-bind="visible: dataUsageThresholdEnabled() == true">')
+  tinsert(html, '<div id="du-box-threshold" data-bind="visible: dataUsageThresholdEnabled() == true">')
   local limit_settings = {
     group = {
       class = "float-left"
@@ -251,7 +251,7 @@ local function get_datausage_section(interface)
   tinsert(html, '</div>')
 
   tinsert(html, ui_helper.createSwitch(T"Enable Limit", "datausage_limit_enabled", page.content["datausage_limit_enabled"]))
-  tinsert(html, '<div data-bind="visible: dataUsageLimitEnabled() == true">')
+  tinsert(html, '<div id="du-box-limit" data-bind="visible: dataUsageLimitEnabled() == true">')
   limit_settings = {
     group = {
       class = "float-left"
@@ -416,143 +416,75 @@ end
     window.clearTimeout(id);\
   }\
 \
-  ko.cleanNode(document.getElementById(\'datausage-body\'));\
-\
+  function du_bitrate(b) {\
+    b = Number(b) * 8;\
+    if (!isFinite(b)) { b = 0; }\
+    if (b > 1E9) { return (b / 1E9).toFixed(1) + " Gbit/s"; }\
+    if (b > 1E6) { return (b / 1E6).toFixed(1) + " Mbit/s"; }\
+    if (b > 1E3) { return (b / 1E3).toFixed(1) + " Kbit/s"; }\
+    return b + " bit/s";\
+  }\
+  function du_volume(v) {\
+    v = Number(v);\
+    if (!isFinite(v)) { v = 0; }\
+    if (v > 1073741824) { return (v / 1073741824).toFixed(1) + " GB"; }\
+    if (v > 1048576) { return (v / 1048576).toFixed(1) + " MB"; }\
+    if (v > 1024) { return (v / 1024).toFixed(1) + " KB"; }\
+    return v + " B";\
+  }\
+  if (window.duTimer) { clearInterval(window.duTimer); }\
+  var duTimer = undefined;\
   function getDataUsage() {\
-    dataUsageModal.getDataUsage();\
+    var params = [ { name: "action", value: "get" },\
+      { name: "interface", value: "');  ngx.print( page.datausage_interface or "" ); ngx.print('" },\
+      tch.elementCSRFtoken() ];\
+    $.post("/ajax/datausage.lua?auto_update=true", params, function(d) {\
+      d = d || {};\
+      var txRate = d.tx_bytes_average || d.tx_bytes_per_second || 0;\
+      var rxRate = d.rx_bytes_average || d.rx_bytes_per_second || 0;\
+      var txTotal = d.tx_bytes_total || 0;\
+      var rxTotal = d.rx_bytes_total || 0;\
+      $("#du-tx-rate").text(du_bitrate(txRate));\
+      $("#du-rx-rate").text(du_bitrate(rxRate));\
+      $("#du-tx-total").text(du_volume(txTotal));\
+      $("#du-rx-total").text(du_volume(rxTotal));\
+      $("#du-volume").text(du_volume(Number(txTotal) + Number(rxTotal)));\
+      $("#datausage-limit-reached-msg").toggleClass("hide", d.usage_limit_reached != "true");\
+      $("#datausage-threshold-reached-msg").toggleClass("hide", d.usage_threshold_reached != "true");\
+    }, "json");\
   }\
-\
-  function get_data_volume(val) {\
-    if(val > 1024*1024*1024) {\
-      val /= 1024*1024*1024;\
-      val = val.toFixed(1);\
-      return val + " GB";\
-    } else if(val > 1024*1024) {\
-      val /= 1024*1024;\
-      val = val.toFixed(1);\
-      return val + " MB";\
-    } else if(val > 1024) {\
-      val /= 1024;\
-      val = val.toFixed(1);\
-      return val + " KB";\
+  function startDatausageMonitor() {\
+    if (!duTimer) {\
+      getDataUsage();\
+      duTimer = setInterval(getDataUsage, 1000);\
     }\
-    return val + " B"\
   }\
-\
-  var DataUsageModal = function () {\
-    var self = this;\
-    this.dataUsageLimitEnabled = ko.observable(false);\
-    this.dataUsageThresholdEnabled = ko.observable(false);\
-    this.dataUsageEnabled = ko.observable(false);\
-    this.txBytes = ko.observable(0);\
-    this.rxBytes = ko.observable(0);\
-    this.txBitRate = ko.computed(function() {\
-      return get_bitrate(this.txBytes());\
-    }, this);\
-    this.rxBitRate = ko.computed(function() {\
-      return get_bitrate(this.rxBytes());\
-    }, this);\
-    this.txBytesTotal = ko.observable(0);\
-    this.rxBytesTotal = ko.observable(0);\
-    this.txVolumeTotal = ko.computed(function() {\
-      return get_data_volume(this.txBytesTotal());\
-    }, this);\
-    this.rxVolumeTotal = ko.computed(function() {\
-      return get_data_volume(this.rxBytesTotal());\
-    }, this);\
-    this.bytesTotal = ko.computed(function() {\
-      return parseInt(this.txBytesTotal()) + parseInt(this.rxBytesTotal());\
-    }, this);\
-    this.volumeTotal = ko.computed(function() {\
-      return get_data_volume(this.bytesTotal());\
-    }, this);\
-    this.getDataUsage = function() {\
-      var params = [ { name: \'action\', value: "get" },\
-        { name: \'interface\', value: "');  ngx.print( page.datausage_interface or "" ); ngx.print('" },\
-						tch.elementCSRFtoken() ];\
-      $.post("/ajax/datausage.lua?auto_update=true", params, function(datausage) {\
-        self.txBytes(datausage.tx_bytes_average || 0);\
-        self.rxBytes(datausage.rx_bytes_average || 0);\
-        self.txBytesTotal(datausage.tx_bytes_total || 0);\
-        self.rxBytesTotal(datausage.rx_bytes_total || 0);\
-        if(datausage.usage_limit_reached == "true") {\
-          $(\'#datausage-limit-reached-msg\').removeClass(\'hide\');\
-        } else {\
-          $(\'#datausage-limit-reached-msg\').addClass(\'hide\');\
-        }\
-        if(datausage.usage_threshold_reached == "true") {\
-          $(\'#datausage-threshold-reached-msg\').removeClass(\'hide\');\
-        } else {\
-          $(\'#datausage-threshold-reached-msg\').addClass(\'hide\');\
-        }\
-      }, "json");\
+  function stopDatausageMonitor() {\
+    if (duTimer) {\
+      clearInterval(duTimer);\
+      duTimer = undefined;\
     }\
-    this.resetDataUsage = function() {\
-      var params = [{ name: "action", value: "reset"},\
-        { name: \'interface\', value: "');  ngx.print( page.datausage_interface or "" ); ngx.print('" },\
-						tch.elementCSRFtoken()];\
-      $.post("/ajax/datausage.lua", params, function(data) {}, \'json\');\
-    };\
-    $("#btn-reset-datausage").click(function() {\
-      self.resetDataUsage();\
-    });\
-    this.startDatausageMonitor = function() {\
-      if(self.dataUsageTimer == undefined) {\
-        getDataUsage();\
-        self.dataUsageTimer = setInterval(getDataUsage, (3*1000));\
-      }\
-    };\
-    this.stopDatausageMonitor = function() {\
-      if(self.dataUsageTimer) {\
-        clearInterval(self.dataUsageTimer);\
-        self.dataUsageTimer = undefined;\
-      }\
-    };\
-  };\
-\
-  var dataUsageModal = new DataUsageModal();\
-  ko.applyBindings(dataUsageModal, document.getElementById(\'datausage-body\'));\
-  if($("#datausage_limit_enabled").val() == \'1\') {\
-    dataUsageModal.dataUsageLimitEnabled(true);\
   }\
-\
-  if($("#datausage_threshold_enabled").val() == \'1\') {\
-    dataUsageModal.dataUsageThresholdEnabled(true);\
+  function syncBoxes() {\
+    $("#du-box-enabled").toggle($("#datausage_monitor_enabled").val() == "1");\
+    $("#du-box-threshold").toggle($("#datausage_threshold_enabled").val() == "1");\
+    $("#du-box-limit").toggle($("#datausage_limit_enabled").val() == "1");\
   }\
-\
-  if($("#datausage_monitor_enabled").val() == \'1\') {\
-    dataUsageModal.dataUsageEnabled(true);\
-    dataUsageModal.startDatausageMonitor();\
-  }\
-\
-  $("#datausage_limit_enabled").change(function() {\
-    if($(this).val() == \'1\') {\
-      dataUsageModal.dataUsageLimitEnabled(true);\
-    } else {\
-      dataUsageModal.dataUsageLimitEnabled(false);\
-    }\
+  $("#btn-reset-datausage").click(function() {\
+    var params = [ { name: "action", value: "reset" },\
+      { name: "interface", value: "');  ngx.print( page.datausage_interface or "" ); ngx.print('" },\
+      tch.elementCSRFtoken() ];\
+    $.post("/ajax/datausage.lua", params, function() {}, "json");\
   });\
-\
-  $("#datausage_threshold_enabled").change(function() {\
-    if($(this).val() == \'1\') {\
-      dataUsageModal.dataUsageThresholdEnabled(true);\
-    } else {\
-      dataUsageModal.dataUsageThresholdEnabled(false);\
-    }\
-  });\
-\
   $("#datausage_monitor_enabled").change(function() {\
-    if($(this).val() == \'1\') {\
-      dataUsageModal.dataUsageEnabled(true);\
-      dataUsageModal.startDatausageMonitor();\
-    } else {\
-      dataUsageModal.dataUsageEnabled(false);\
-      dataUsageModal.stopDatausageMonitor();\
-    }\
+    syncBoxes();\
+    if ($(this).val() == "1") { startDatausageMonitor(); } else { stopDatausageMonitor(); }\
   });\
-\
+  $("#datausage_threshold_enabled, #datausage_limit_enabled").change(syncBoxes);\
   $("#selected_interface").change(function() {\
     tch.loadModal("/modals/datausage.lp?selected_interface=" + encodeURIComponent($(this).val()));\
   });\
+  syncBoxes();\
+  if ($("#datausage_monitor_enabled").val() == "1") { startDatausageMonitor(); }\
 </script>\
 ');
