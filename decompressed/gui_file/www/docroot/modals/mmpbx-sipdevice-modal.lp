@@ -38,6 +38,7 @@ end
 local function plugin_supported()
   local release = read_first_line("/proc/sys/kernel/osrelease") or ""
   return release:sub(1, 6) == "4.1.52"
+    and file_exists("/usr/share/modgui/mmpbxrvsipdev/libmmpbxrvsipdev.so")
     and file_exists("/usr/lib/librv_b2b.so")
     and file_exists("/usr/lib/librv_sips.so")
     and file_exists("/usr/lib/librv_sip.so")

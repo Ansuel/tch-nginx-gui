@@ -4,7 +4,7 @@ The GUI can add SIP extensions to the modem telephony stack. A SIP client, such 
 
 ## How it works
 
-The mod ships the Technicolor `mmpbxrvsipdev` plugin from firmware 16.3, converted to load on firmware 19.4, and a `libcapn.so.1` stub. The files are in `/usr/share/modgui/mmpbxrvsipdev/`. Their origin and build are in [`tools/mmpbxrvsipdev/README.md`](../tools/mmpbxrvsipdev/README.md).
+The mod ships the Technicolor `mmpbxrvsipdev` plugin from firmware 16.3, converted to load on firmware 19.4, and a `libcapn.so.1` stub. The universal GUI archive includes the files under `/usr/share/modgui/mmpbxrvsipdev/`. On MIPS, the installer removes this ARM payload after extraction. The archive itself is unchanged. Their origin and build are in [`tools/mmpbxrvsipdev/README.md`](../tools/mmpbxrvsipdev/README.md).
 
 ## Supported devices
 
@@ -12,6 +12,7 @@ The feature is tested only on a DGA4132 with firmware 19.4.0969.
 
 Other models and firmware builds can still be enabled. The page warns when it cannot identify the tested combination, including when the operator uses a custom version string. The SIP Device page shows the switch only when all of these are true. Otherwise it shows that the feature is not supported.
 
+- The bundled ARM plugin is present.
 - The kernel is `4.1.52*`.
 - `/usr/lib/librv_b2b.so`, `/usr/lib/librv_sips.so` and `/usr/lib/librv_sip.so` exist.
 - The firmware does not ship its own `/rom/usr/lib/mmpbx/libmmpbxrvsipdev.so`.

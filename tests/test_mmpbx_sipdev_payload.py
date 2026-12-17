@@ -16,6 +16,25 @@ PATCHER = ROOT / "tools/mmpbxrvsipdev/patch_plugin.py"
 
 
 class MmpbxSipdevPayloadTests(unittest.TestCase):
+    def test_installer_prunes_only_bundled_files_on_mips(self):
+        installer = ROOT / "decompressed/gui_file/etc/modgui_scripts/99_postreq.sh"
+        source = installer.read_text()
+        self.assertIn("\nprune_sipdev_payload\n", source)
+        helper = source[source.index("prune_sipdev_payload()"):source.index("start_stop_nginx()")]
+        helper = helper.replace("/usr/share/modgui/mmpbxrvsipdev", '"$TEST_PAYLOAD"')
+        for arch in ("armv7l", "mips", "mipsel"):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as tmp:
+                payload = Path(tmp) / "payload"
+                payload.mkdir()
+                bundled = {p.name for p in PAYLOAD.iterdir()}
+                for name in bundled | {"unrelated"}:
+                    (payload / name).touch()
+                script = 'uname() { echo "$ARCH"; }\n' + helper + "prune_sipdev_payload"
+                subprocess.run(["sh", "-c", script], check=True,
+                               env=dict(os.environ, ARCH=arch, TEST_PAYLOAD=str(payload)))
+                expected = bundled if arch == "armv7l" else set()
+                self.assertEqual({p.name for p in payload.iterdir()}, expected | {"unrelated"})
+
     def test_payload_checksums_match(self):
         lines = (PAYLOAD / "SHA256SUMS").read_text().splitlines()
         self.assertEqual(len(lines), 2)
