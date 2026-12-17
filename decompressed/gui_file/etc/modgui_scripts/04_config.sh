@@ -39,6 +39,13 @@ LUA
   uci add_list web.mmpbxadvancedmodal.roles=engineer
   uci -q del_list web.ruleset_main.rules=mmpbxadvancedmodal
   uci add_list web.ruleset_main.rules=mmpbxadvancedmodal
+  uci set web.mmpbxinternalcallsmodal=rule
+  uci set web.mmpbxinternalcallsmodal.target=/modals/mmpbx-internalcalls-modal.lp
+  uci -q delete web.mmpbxinternalcallsmodal.roles
+  uci add_list web.mmpbxinternalcallsmodal.roles=admin
+  uci add_list web.mmpbxinternalcallsmodal.roles=engineer
+  uci -q del_list web.ruleset_main.rules=mmpbxinternalcallsmodal
+  uci add_list web.ruleset_main.rules=mmpbxinternalcallsmodal
   uci commit web
   if [ "$(uci get -q wireless.global.wifi_analyzer_disable)" ]; then
     if [ "$(uci get -q wireless.global.wifi_analyzer_disable)" != "0" ]; then

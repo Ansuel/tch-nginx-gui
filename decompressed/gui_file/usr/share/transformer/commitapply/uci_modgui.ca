@@ -1,4 +1,5 @@
 ^modgui%..+%.autoupgrade /usr/share/transformer/scripts/upgradegui SetTime
 ^modgui%..+%.autoupgrade_hour /usr/share/transformer/scripts/upgradegui SetTime
 ^modgui%.var%.isp /usr/share/transformer/scripts/ispConfigHelper.sh apply-isp
+^modgui%.var%.var%.mmpbx_sipdev$ start-stop-daemon -S -b -x /usr/share/transformer/scripts/mmpbxSipdevApply.sh -- state
 ^versioncusto /etc/init.d/transformer reload

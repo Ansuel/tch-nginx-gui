@@ -48,6 +48,14 @@ local mmpbx_outgoing_map = {
     }
 }
 
+-- SIP extensions of the mmpbxrvsipdev plugin (at most 10: sip_dev_0 .. sip_dev_9)
+for i = 0, 9 do
+    mmpbx_outgoing_map.objectType.parameters["sip_dev_" .. i] = {
+        access = "readWrite",
+        type = "boolean",
+    }
+end
+
 local uci_helper = mapper("ucihelper")
 local sipnet_binding = { config="mmpbxrvsipnet" }
 local mmpbx_binding = { config="mmpbx" }

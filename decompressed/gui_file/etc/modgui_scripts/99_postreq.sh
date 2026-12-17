@@ -16,6 +16,19 @@ check_gui_tmp() {
 	fi
 }
 
+# Run after 03_various.sh, which can re-extract usr from the GUI archive.
+prune_sipdev_payload() {
+	case "$(uname -m)" in
+		mips*) ;;
+		*) return 0 ;;
+	esac
+	local payload=/usr/share/modgui/mmpbxrvsipdev
+	[ -d "$payload" ] && [ ! -L "$payload" ] || return 0
+	rm -f "$payload/libmmpbxrvsipdev.so" "$payload/libcapn.so.1" \
+		"$payload/mmpbxrvsipdev.default" "$payload/SHA256SUMS"
+	rmdir "$payload" 2>/dev/null || :
+}
+
 start_stop_nginx() {
 	while [ "$(pgrep "nginx")" ]; do
 		if [ -f /var/run/nginx.pid ]; then
@@ -55,6 +68,7 @@ logecho "Applying modifications"
 uci commit
 
 check_gui_tmp
+prune_sipdev_payload
 logecho "Resetting cwmp and watchdog"
 /etc/init.d/watchdog-tch start > /dev/null
 
