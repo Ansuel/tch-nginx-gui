@@ -362,6 +362,21 @@ clean_cups_block_rule
 disable_tcp_Sack
 check_xtm_atmwan #needed for UNO firmware
 
+# Expand interface rules inside the owning dnsmasq instance on each start/reload.
+if ! grep -q 'modgui_interface_dns' /etc/init.d/dnsmasq &&
+   grep -q 'config_list_foreach "$cfg" "server" append_server' /etc/init.d/dnsmasq; then
+    sed -i '/config_list_foreach "$cfg" "server" append_server/a\
+    modgui_interface_dns() {\
+        local target\
+        for target in $(lua /usr/share/transformer/scripts/interface-dns.lua "$1"); do\
+            append_server "$target"\
+        done\
+    }\
+    config_list_foreach "$cfg" "interface_dns" modgui_interface_dns
+' /etc/init.d/dnsmasq
+    uci -q show dhcp | grep -q '\.interface_dns=' && restart_dnsmasq=1
+fi
+
 logecho "Restarting dnsmasq if needed..."
 if [ "$restart_dnsmasq" -eq 1 ]; then
   uci commit

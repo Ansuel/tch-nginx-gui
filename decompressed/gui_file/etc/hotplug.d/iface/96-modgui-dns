@@ -1,0 +1,9 @@
+#!/bin/sh
+# Reload only when a referenced logical network changes.
+case "$ACTION" in
+    ifup|ifdown|ifupdate)
+        if [ -n "$INTERFACE" ] && uci -q show dhcp | grep -F '.interface_dns=' | grep -Fq "/$INTERFACE'"; then
+            /etc/init.d/dnsmasq reload
+        fi
+        ;;
+esac

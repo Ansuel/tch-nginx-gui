@@ -17,7 +17,7 @@ local dhcp_dnsmasq = {
         "tftp_root", "rebind_protection", "rebind_localhost", "disabled", "addmac"
     },
     lists = {
-        "addnhosts", "bogusnxdomain", "interface", "notinterface", "server","rebind_domain", "hostname"
+        "addnhosts", "bogusnxdomain", "interface", "notinterface", "server", "interface_dns", "rebind_domain", "hostname"
     }
 }
 
