@@ -50,8 +50,11 @@ for _, name in ipairs(order) do
   local number, ring, from = profiles[name][1], profiles[name][2], profiles[name][3]
   pn[#pn + 1] = { path = "uci.mmpbxinternalnet.profile.@" .. name .. "." }
   mmpbx_pn[#mmpbx_pn + 1] = { path = "uci.mmpbx.profile.@" .. name .. "." }
-  data["uci.mmpbx.internal_map.@internal_map_" .. name .. ".profile"] = { entry("p", "profile", name) }
-  data["uci.mmpbx.incoming_map.@incoming_map_" .. name .. ".profile"] = { entry("p", "profile", name) }
+  for _, kind in ipairs({"internal_map", "incoming_map"}) do
+    local path = "uci.mmpbx." .. kind .. "."
+    data[path] = data[path] or {}
+    table.insert(data[path], entry(path .. "@" .. kind .. "_" .. name .. ".", "profile", name))
+  end
   data["uci.mmpbxinternalnet.profile.@" .. name .. ".number"] = { entry("p", "number", number) }
   data["uci.mmpbxinternalnet.profile.@" .. name .. ".enabled"] = { entry("p", "enabled", "1") }
   data["uci.mmpbx.internal_map.@internal_map_" .. name .. ".device"] = { entry("p", "device", from) }
@@ -226,8 +229,8 @@ assert(render(nil, nil))
     def test_internal_calls_tab_and_paths(self):
         self.assertIn('{"mmpbx-internalcalls-modal.lp", T"Internal Calls"}', TABS.read_text())
         source = INTERNAL_MODAL.read_text()
-        for path in ('"uci.mmpbxinternalnet.profile."', '"uci.mmpbx.internal_map.@internal_map_"',
-                     '"uci.mmpbx.incoming_map.@incoming_map_"', '"uci.mmpbx.profile."'):
+        for path in ('"uci.mmpbxinternalnet.profile."', '"uci.mmpbx.internal_map."',
+                     '"uci.mmpbx.incoming_map."', '"uci.mmpbx.profile."'):
             self.assertIn(path, source)
         # transformer addresses named sections as uci.<config>.<type>.@<section>.
         self.assertNotRegex(source, r'uci\.mmpbx\.(incoming|internal)_map_')
@@ -292,6 +295,19 @@ assert(render(nil, nil))
         for name in ("ring_0_fxs_dev_0", "ring_0_fxs_dev_1", "ring_1_fxs_dev_0"):
             self.assertIn(f'name="{name}" value="1" checked', html)
         self.assertNotIn('name="ring_1_fxs_dev_1" value="1" checked', html)
+
+    def test_internal_calls_render_anonymous_maps(self):
+        html = self.run_internal_page("return nil", """
+          for kind, field in pairs({incoming_map = "device.", internal_map = "device"}) do
+            local base = "uci.mmpbx." .. kind .. "."
+            local path = base .. "@" .. kind .. "[3]."
+            local old = data[base][2].path
+            data[base][2].path = tainted(path)
+            data[path .. field], data[old .. field] = data[old .. field], nil
+          end
+        """)
+        self.assertIn('name="ring_1_fxs_dev_0" value="1" checked', html)
+        self.assertRegex(html, r'name="from_1"[^<]*.*?value="fxs_dev_1" selected')
 
     UNCHANGED_POST = """
             local t = tainted

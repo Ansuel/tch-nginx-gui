@@ -270,6 +270,18 @@ class InternalCallsMapTests(unittest.TestCase):
           assert(state():find("incoming_map_internal_profile_0:incoming_map{profile=internal_profile_0}", 1, true), state())
         """)
 
+    def test_anonymous_maps_are_updated_in_place(self):
+        self.lua("""
+          assert(run(UNCHANGED) and #committed_queue == 0)
+          assert(run("internal_profile_1|101|1|fxs_dev_0|fxs_dev_1"))
+          assert(find("mmpbx", "cfg123").o.device == "fxs_dev_0")
+          assert(find("mmpbx", "cfg456").o.device[1] == "fxs_dev_1")
+          assert(not find("mmpbx", "internal_map_internal_profile_1"))
+          assert(not find("mmpbx", "incoming_map_internal_profile_1"))
+          assert(run("internal_profile_1|101|1||fxs_dev_1"))
+          assert(not find("mmpbx", "cfg123"))
+        """, 'live.mmpbx[4].name = "cfg123"; live.mmpbx[6].name = "cfg456"')
+
     def test_missing_maps_are_created(self):
         setup = ('for i = #live.mmpbx, 1, -1 do local n = live.mmpbx[i].name '
                  'if n:find("internal_profile_1", 1, true) and n:find("_map_", 1, true) then table.remove(live.mmpbx, i) end end\n')

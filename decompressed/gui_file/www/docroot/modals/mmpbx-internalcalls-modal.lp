@@ -87,14 +87,28 @@ local function device_valid(value)
   return value == "" or device_known[value] == true
 end
 
+-- Older firmware uses anonymous sections such as @incoming_map[2].
+-- Keep the actual Transformer path for each profile.
+local function map_paths(path)
+  local paths = {}
+  for _, entry in ipairs(proxy.get(path) or {}) do
+    if entry.param == "profile" then
+      paths[plain(entry.value)] = plain(entry.path)
+    end
+  end
+  return paths
+end
+
+local incoming = map_paths("uci.mmpbx.incoming_map.")
+local internal = map_paths("uci.mmpbx.internal_map.")
+
 local function read_profile(name)
-  local map = "uci.mmpbx.incoming_map.@incoming_map_" .. name .. "."
   return {
     name = name,
     number = get_value(profile_path .. "@" .. name .. ".number"),
     enabled = get_value(profile_path .. "@" .. name .. ".enabled") ~= "0",
-    ring = get_list(map .. "device."),
-    from = get_value("uci.mmpbx.internal_map.@internal_map_" .. name .. ".device"),
+    ring = incoming[name] and get_list(incoming[name] .. "device.") or {},
+    from = internal[name] and get_value(internal[name] .. "device") or "",
   }
 end
 

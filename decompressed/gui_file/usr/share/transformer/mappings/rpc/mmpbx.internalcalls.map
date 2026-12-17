@@ -134,10 +134,10 @@ end
 
 -- A new internal profile joins the multi-entry lists of the services that hold the reference
 -- profile: the lowest profile with an internal_map, else the lowest. Single-entry lists are per profile.
-local function join_services(names, new_name)
+local function join_services(names, new_name, internal)
     local reference = names[1]
     for _, name in ipairs(names) do
-        if read(MMPBX, "internal_map_" .. name, "profile") ~= "" then
+        if internal[name] then
             reference = name
             break
         end
@@ -158,7 +158,22 @@ local function join_services(names, new_name)
     end
 end
 
+-- Resolve anonymous and named UCI sections by their profile option. Use
+-- the cursor's section ID, which survives deletion of a preceding map.
+local function map_sections(kind)
+    local sections = {}
+    foreach_on_uci({ config = MMPBX, sectionname = kind }, function(s)
+        if s.profile then sections[s.profile] = s[".name"] end
+    end)
+    return sections
+end
+
 local function apply_save(payload)
+    local incoming = map_sections("incoming_map")
+    local internal = map_sections("internal_map")
+    local function ring(name)
+        return incoming[name] and as_list(read(MMPBX, incoming[name], "device")) or {}
+    end
     local known_device = {}
     for _, config in ipairs(DEVICE_CONFIGS) do
         for _, name in ipairs(section_names(config, "device")) do
@@ -212,7 +227,7 @@ local function apply_save(payload)
         -- a device the form cannot show stays only when it is already in the ring
         local current = {}
         if row.name ~= "new" then
-            for _, dev in ipairs(as_list(read(MMPBX, "incoming_map_" .. row.name, "device"))) do
+            for _, dev in ipairs(ring(row.name)) do
                 current[dev] = true
             end
         end
@@ -241,13 +256,15 @@ local function apply_save(payload)
     local function write_maps(name, cur_from, cur_ring, row)
         if cur_from ~= row.from then
             if row.from == "" then
-                remove(MMPBX, "internal_map_" .. name)
+                remove(MMPBX, internal[name])
+                internal[name] = nil
             else
-                write(MMPBX, ensure_map("internal_map", name), "device", row.from)
+                internal[name] = internal[name] or ensure_map("internal_map", name)
+                write(MMPBX, internal[name], "device", row.from)
             end
         end
         if not same(sorted_copy(cur_ring), sorted_copy(row.ring)) then
-            write_list(MMPBX, ensure_map("incoming_map", name), "device", row.ring)
+            write_list(MMPBX, incoming[name] or ensure_map("incoming_map", name), "device", row.ring)
         elseif row == new_row then
             ensure_map("incoming_map", name)
         end
@@ -262,8 +279,7 @@ local function apply_save(payload)
             if (read(INTERNALNET, name, "enabled") ~= "0") ~= (row.enabled == "1") then
                 write(INTERNALNET, name, "enabled", row.enabled)
             end
-            write_maps(name, read(MMPBX, "internal_map_" .. name, "device"),
-                       as_list(read(MMPBX, "incoming_map_" .. name, "device")), row)
+            write_maps(name, internal[name] and read(MMPBX, internal[name], "device") or "", ring(name), row)
         end
     end
     if new_row then
@@ -279,7 +295,7 @@ local function apply_save(payload)
         write(MMPBX, name, nil, "profile")
         write(MMPBX, name, "config", INTERNALNET)
         write_maps(name, "", {}, new_row)
-        join_services(names, name)
+        join_services(names, name, internal)
     end
 end
 
