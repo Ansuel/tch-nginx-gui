@@ -39,6 +39,11 @@ jobs:
           path: gui_build
           persist-credentials: false
 
+      - name: Install Lua and LuaJIT for tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.4 luajit
+
       - name: Test release updates and archive verification
         run: python3 -m unittest discover -s tests -v
 
