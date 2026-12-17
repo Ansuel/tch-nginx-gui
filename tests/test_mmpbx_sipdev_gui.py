@@ -193,6 +193,30 @@ class MmpbxSipdevGuiTests(unittest.TestCase):
             self.assertIn(fact, source)
         self.assertIn("alert-error", source)
 
+    def test_firmware_warning_does_not_gate_the_switch(self):
+        source = MODAL.read_text()
+        start = source.index("    local platform = load_content")
+        end = source.index("    ngx.print(", source.index("    end", start))
+        block = source[start:end]
+        self.assertIn('createSwitch(T"Enable SIP extensions"', source[end:])
+        script = """
+local T = function(s) return s end
+local ui_helper = {createAlertBlock = T}
+local warned
+local ngx = { print = function() warned = true end }
+local function render(board, firmware)
+    warned = false
+    local function load_content() return { board = board, firmware = firmware } end
+""" + block + """
+    return warned
+end
+assert(not render("VBNT-S", "19.4.0969-123"))
+assert(render("VBNT-K", "AGTEF_2.4.5"))
+assert(render("VBNT-S", "19.4.09690"))
+assert(render(nil, nil))
+"""
+        subprocess.run(["lua", "-"], input=script, text=True, check=True)
+
     def test_inout_map_lists_sip_devices(self):
         source = INOUT_MODAL.read_text()
         self.assertIn('"mmpbxrvsipdev"', source)

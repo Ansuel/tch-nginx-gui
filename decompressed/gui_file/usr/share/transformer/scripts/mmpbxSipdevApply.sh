@@ -5,6 +5,7 @@
 PAYLOAD=/usr/share/modgui/mmpbxrvsipdev
 PLUGIN=/usr/lib/mmpbx/libmmpbxrvsipdev.so
 CAPN=/usr/lib/libcapn.so.1
+MMPBX_FILE=/etc/config/mmpbx
 CONF=/etc/config/mmpbxrvsipdev
 SAVED=/etc/modgui-mmpbxrvsipdev.config
 GOOD=/etc/modgui-mmpbxrvsipdev.good
@@ -24,44 +25,22 @@ refuse() {
   exit 1
 }
 
-# Delete the device sections named in the arguments (default: every sip_dev_N), the
-# maps that point only to them, and their entries in the device lists of the other maps.
-remove_sipdev_refs() {
-  uci -q show mmpbx | awk -v q="'" -v names=" $* " '
-    function mine(n) { return names == "  " ? n ~ /^sip_dev_[0-9]$/ : index(names, " " n " ") > 0 }
-    function flush(   i, n, all, any) {
-      if (sec == "") return
-      n = split(devs, d, " "); all = (n > 0); any = 0
-      for (i = 1; i <= n; i++) if (mine(d[i])) any = 1; else all = 0
-      if (any && all) print "delete mmpbx." sec
-      else if (any) for (i = 1; i <= n; i++) if (mine(d[i])) print "del_list mmpbx." sec ".device=" d[i]
-      sec = ""; devs = ""
-    }
-    {
-      line = $0; sub(/^mmpbx\./, "", line)
-      if (line ~ /^sip_dev_[0-9]=/ && mine(substr(line, 1, 9))) { print "delete mmpbx." substr(line, 1, 9); next }
-      if (match(line, /\.device=/)) {
-        s = substr(line, 1, RSTART - 1); v = substr(line, RSTART + RLENGTH)
-        gsub(q, "", v)
-        if (s != sec) flush()
-        sec = s; devs = v
-      }
-    }
-    END { flush() }' | while read -r action target; do
-    uci -q "$action" "$target"
-  done
-  uci commit mmpbx
-}
+refs() { lua /usr/share/transformer/scripts/mmpbxSipdevRefs.lua "$1"; }
 
 # Move the plugin config aside, drop the references, then remove the plugin.
 # The config must never outlive the plugin library: mmpbxd would fail to start.
 # Returns 1, with plugin and config untouched, when the config cannot be moved.
 uninstall() {
+  moved=0
   if [ -e "$CONF" ]; then
     mv "$CONF" "$SAVED" || return 1
+    moved=1
     chmod 600 "$SAVED"
   fi
-  remove_sipdev_refs
+  if ! refs remove; then
+    [ "$moved" = 0 ] || mv "$SAVED" "$CONF"
+    return 1
+  fi
   rm -f "$PLUGIN"
   if [ -e "$CAPN" ] && [ "$(hash_of "$CAPN")" = "$(hash_of "$PAYLOAD/libcapn.so.1")" ]; then
     rm -f "$CAPN"
@@ -80,7 +59,12 @@ install_file() {
 restart_mmpbxd() { /etc/init.d/mmpbxd restart 9>&-; }
 
 # Remember the config that just passed the health check; it holds the SIP password.
-keep_good() { (umask 077; install_file "$CONF" "$GOOD"); }
+keep_good() {
+  (umask 077; install_file "$CONF" "$GOOD") || {
+    rm -f "$GOOD"
+    log "cannot save a recovery copy"
+  }
+}
 
 # The published state can still be a stale RUNNING right after a restart call, so wait
 # until it leaves RUNNING (the stop shows within seconds), then until RUNNING is back.
@@ -106,7 +90,7 @@ healthy() {
 
 # Remove the plugin and put the modem back to its state without it.
 rollback() {
-  uninstall
+  uninstall || { log "rollback failed: cannot remove SIP extensions"; exit 1; }
   switch_off
   restart_mmpbxd
   log "rolled back: $1"
@@ -125,7 +109,7 @@ check_platform() {
   fi
 }
 
-enable() {
+enable_plugin() {
   check_platform
   mkdir -p "$(dirname "$PLUGIN")"
   config_src="$PAYLOAD/mmpbxrvsipdev.default"
@@ -138,7 +122,7 @@ enable() {
     log "install failed, nothing restarted"
     exit 1
   fi
-  write_refs
+  refs sync || rollback "cannot update device references"
   restart_mmpbxd
   if healthy; then
     keep_good
@@ -148,44 +132,12 @@ enable() {
   rollback "plugin did not register"
 }
 
-disable() {
+disable_plugin() {
   if [ -e "$CONF" ] || [ -e "$PLUGIN" ]; then
-    uninstall || { log "disable failed: cannot move the config aside"; exit 1; }
+    uninstall || { log "disable failed: cannot remove SIP extensions"; exit 1; }
     restart_mmpbxd
     log "disabled"
   fi
-}
-
-# Mirror the mmpbxrvsipdev devices into mmpbx: add the device and a default outgoing
-# map for each, drop the references of devices that no longer exist. No restart.
-write_refs() {
-  wanted=$(uci -q show mmpbxrvsipdev | awk -F'[.=]' '$3 == "device" && NF == 3 { print $2 }')
-  # Facts from mmpbx: "dev X" per sip_dev_N device, "out X" per device in an outgoing
-  # map, "prof P" for the first sip_profile_*.
-  facts=$(uci -q show mmpbx | awk -v q="'" '
-    { i = index($0, "="); key = substr($0, 1, i - 1); val = substr($0, i + 1); sub(/^mmpbx\./, "", key) }
-    key !~ /\./ { type[key] = val; if (val == "profile" && key ~ /^sip_profile_/ && p == "") p = key
-                   if (val == "device" && key ~ /^sip_dev_[0-9]$/) print "dev " key; next }
-    key ~ /\.device$/ { sub(/\.device$/, "", key); gsub(q, "", val); out[key] = val }
-    END { for (s in out) if (type[s] == "outgoing_map") { n = split(out[s], d, " "); for (j = 1; j <= n; j++) print "out " d[j] }
-          if (p != "") print "prof " p }')
-  profile=$(echo "$facts" | sed -n 's/^prof //p')
-  orphans=
-  for dev in $(echo "$facts" | sed -n 's/^dev //p'); do
-    case " $wanted " in *" $dev "*) ;; *) orphans="$orphans $dev" ;; esac
-  done
-  for dev in $wanted; do
-    uci set "mmpbx.$dev=device"
-    uci set "mmpbx.$dev.config=mmpbxrvsipdev"
-    echo "$facts" | grep -qx "out $dev" && continue
-    if [ -z "$profile" ]; then log "no sip_profile_*, no outgoing map for $dev"; continue; fi
-    uci set "mmpbx.outgoing_map_$dev=outgoing_map"
-    uci set "mmpbx.outgoing_map_$dev.device=$dev"
-    uci add_list "mmpbx.outgoing_map_$dev.profile=$profile"
-    uci add_list "mmpbx.outgoing_map_$dev.priority=1"
-  done
-  [ -z "$orphans" ] || remove_sipdev_refs $orphans
-  uci commit mmpbx
 }
 
 # Refresh the plugin if the payload changed, write the references, restart and check.
@@ -195,7 +147,13 @@ sync_devices() {
   if [ -e "$PLUGIN" ] && [ "$(hash_of "$PLUGIN")" != "$(hash_of "$PAYLOAD/libmmpbxrvsipdev.so")" ]; then
     install_file "$PAYLOAD/libmmpbxrvsipdev.so" "$PLUGIN" || { log "plugin refresh failed, nothing restarted"; exit 1; }
   fi
-  write_refs
+  # Keep a private snapshot only for this apply. Rebuilding defaults would
+  # lose custom outgoing profiles and incoming/internal ring lists.
+  before=$(mktemp /tmp/mmpbx-sipdev.XXXXXX) || exit 1
+  trap 'rm -f "$before"' EXIT
+  cp "$MMPBX_FILE" "$before" || { log "cannot back up mmpbx"; exit 1; }
+  refs sync || { log "cannot update device references"; exit 1; }
+  applied=$(hash_of "$MMPBX_FILE")
   restart_mmpbxd
   if healthy; then
     keep_good
@@ -203,7 +161,13 @@ sync_devices() {
     return 0
   fi
   if [ -e "$GOOD" ] && [ "$(hash_of "$GOOD")" != "$(hash_of "$CONF")" ] && install_file "$GOOD" "$CONF"; then
-    write_refs
+    # A separate telephony save can occur during the health check.
+    if [ -n "$applied" ] && [ "$(hash_of "$MMPBX_FILE")" = "$applied" ]; then
+      (umask 077; install_file "$before" "$MMPBX_FILE") || rollback "cannot restore mmpbx"
+    else
+      log "mmpbx changed during restart, preserving concurrent edits"
+    fi
+    refs sync || rollback "cannot restore device references"
     restart_mmpbxd
     if healthy; then
       log "sync failed, restored last good config"
@@ -221,7 +185,7 @@ esac
 case "$1" in
   sync) sync_devices ;;
   state)
-    if [ "$(uci -q get modgui.var.mmpbx_sipdev)" = 1 ]; then enable; else disable; fi
+    if [ "$(uci -q get modgui.var.mmpbx_sipdev)" = 1 ]; then enable_plugin; else disable_plugin; fi
     ;;
   *)
     echo "usage: $0 state|sync" >&2

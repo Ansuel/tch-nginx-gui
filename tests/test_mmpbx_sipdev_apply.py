@@ -17,6 +17,7 @@ mmpbx.incoming_map_1=incoming_map
 mmpbx.incoming_map_1.device='fxs_dev_0' 'sip_dev_0' 'sip_dev_1'
 mmpbx.internal_map_1=internal_map
 mmpbx.internal_map_1.device='sip_dev_1'
+mmpbx.outgoing_map_fxs_dev_0=outgoing_map
 mmpbx.outgoing_map_fxs_dev_0.device='fxs_dev_0'
 """
 
@@ -29,9 +30,7 @@ uci() {
  echo "uci:$*" >&3
  case "$*" in
  *"get modgui.var.mmpbx_sipdev") echo "$SWITCH" ;;
- *"get mmpbx.state") head -n1 "$STATE_FILE"; [ "$(wc -l <"$STATE_FILE")" -le 1 ] || sed -i 1d "$STATE_FILE" ;;
- *"show mmpbx") printf '%s' "$MMPBX" ;;
- *"show mmpbxrvsipdev") printf '%s' "$SIPDEV" ;;
+ *"get mmpbx.state") head -n1 "$STATE_FILE"; [ "$(wc -l <"$STATE_FILE")" -le 1 ] || sed -i.bak 1d "$STATE_FILE" ;;
  esac
 }
 ubus() { echo "ubus:$*" >&3; [ "$HEALTH" = ok ]; }
@@ -43,6 +42,7 @@ flock() { echo "flock:$*" >&3; [ -z "$FLOCK_FAIL" ]; }
 mmpbxd_service() {
  echo "mmpbxd:$*" >&3
  printf '%s\n' $RESTART_STATES >"$STATE_FILE"
+ if [ "$CONCURRENT" = 1 ]; then printf concurrent >"$PBX_FILE"; fi
  set -- $HEALTH_SEQ
  if [ $# -gt 0 ]; then HEALTH=$1; shift; HEALTH_SEQ="$*"; fi
 }
@@ -68,8 +68,12 @@ class MmpbxSipdevApply(unittest.TestCase):
 
     def run_script(self, action='state', **env):
         r = str(self.root)
+        pbx = self.root / 'etc/config/mmpbx'
+        pbx.write_text('custom maps')
         source = APPLY.read_text()
-        for old, new in (('/usr/share/modgui/mmpbxrvsipdev', r + '/payload'),
+        for old, new in (('/usr/share/transformer/scripts/mmpbxSipdevRefs.lua', '"' + str(APPLY.with_name('mmpbxSipdevRefs.lua')) + '"'),
+                         ('MMPBX_FILE=/etc/config/mmpbx', 'MMPBX_FILE=' + str(pbx)),
+                         ('/usr/share/modgui/mmpbxrvsipdev', r + '/payload'),
                          ('/rom/usr/lib/mmpbx/libmmpbxrvsipdev.so', r + '/rom/lib/mmpbx/libmmpbxrvsipdev.so'),
                          ('/usr/lib/mmpbx/libmmpbxrvsipdev.so', r + '/lib/mmpbx/libmmpbxrvsipdev.so'),
                          ('/usr/lib/libcapn.so.1', r + '/lib/libcapn.so.1'),
@@ -81,7 +85,8 @@ class MmpbxSipdevApply(unittest.TestCase):
                          ('/etc/init.d/mmpbxd', 'mmpbxd_service')):
             self.assertIn(old, source)  # the longer rom path goes first
             source = source.replace(old, new)
-        defaults = dict(SWITCH='1', HEALTH='ok', ARCH='armv7l', KERNEL='4.1.52-rt', MMPBX=MMPBX, SIPDEV='', FAIL_MV='', FAIL_CP='', FLOCK_FAIL='',
+        defaults = dict(LUA_INIT='@' + str(Path(__file__).with_name('mmpbx_sipdev_uci.lua').resolve()),
+                        PBX_FILE=str(pbx), SWITCH='1', HEALTH='ok', ARCH='armv7l', KERNEL='4.1.52-rt', MMPBX=MMPBX, SIPDEV='', FAIL_MV='', FAIL_CP='', FLOCK_FAIL='',
                         RESTART_STATES='STOPPING RUNNING', HEALTH_SEQ='', STATE_FILE=r + '/state')
         Path(defaults['STATE_FILE']).write_text('RUNNING\n')  # stale state before the restart
         defaults.update(env)
@@ -118,7 +123,7 @@ class MmpbxSipdevApply(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for dev in ('sip_dev_0', 'sip_dev_1'):
             for c in (f'uci:set mmpbx.{dev}=device', f'uci:set mmpbx.outgoing_map_{dev}.device={dev}',
-                      f'uci:add_list mmpbx.outgoing_map_{dev}.profile=sip_profile_0'):
+                      f'uci:list mmpbx.outgoing_map_{dev}.profile=sip_profile_0'):
                 self.assertIn(c, calls)
         self.assertLess(calls.index('uci:commit mmpbx'), calls.index('mmpbxd:restart'))
         self.assertEqual(calls.count('mmpbxd:restart'), 1)
@@ -257,8 +262,7 @@ class MmpbxSipdevApply(unittest.TestCase):
         deleted = {c.split()[-1] for c in calls if c.startswith('uci:-q delete')}
         self.assertEqual(deleted, {'mmpbx.sip_dev_0', 'mmpbx.sip_dev_1',
                                    'mmpbx.outgoing_map_sip_dev_0', 'mmpbx.internal_map_1'})
-        self.assertIn('uci:-q del_list mmpbx.incoming_map_1.device=sip_dev_0', calls)
-        self.assertIn('uci:-q del_list mmpbx.incoming_map_1.device=sip_dev_1', calls)
+        self.assertIn('uci:list mmpbx.incoming_map_1.device=fxs_dev_0', calls)
         self.assertNotIn('uci:-q delete mmpbx.incoming_map_1', calls)
         self.assertNotIn('uci:-q delete mmpbx.fxs_dev_0', calls)
 
@@ -268,8 +272,8 @@ class MmpbxSipdevApply(unittest.TestCase):
         for c in ('uci:set mmpbx.sip_dev_2=device', 'uci:set mmpbx.sip_dev_2.config=mmpbxrvsipdev',
                   'uci:set mmpbx.outgoing_map_sip_dev_2=outgoing_map',
                   'uci:set mmpbx.outgoing_map_sip_dev_2.device=sip_dev_2',
-                  'uci:add_list mmpbx.outgoing_map_sip_dev_2.profile=sip_profile_0',
-                  'uci:add_list mmpbx.outgoing_map_sip_dev_2.priority=1'):
+                  'uci:list mmpbx.outgoing_map_sip_dev_2.profile=sip_profile_0',
+                  'uci:list mmpbx.outgoing_map_sip_dev_2.priority=1'):
             self.assertIn(c, calls)
         self.assertLess(calls.index('uci:commit mmpbx'), calls.index('mmpbxd:restart'))
         self.assertEqual(calls.count('mmpbxd:restart'), 1)
@@ -287,13 +291,42 @@ class MmpbxSipdevApply(unittest.TestCase):
         self.assertFalse([c for c in calls if 'outgoing_map' in c])
         self.assertTrue([c for c in calls if c.startswith('log:')])
 
+    def test_sync_preserves_multiple_existing_devices_and_maps(self):
+        for count in (2, 10):
+            with self.subTest(count=count):
+                devices = ''.join(f'mmpbxrvsipdev.sip_dev_{i}=device\n' for i in range(count))
+                result, calls = self.run_script('sync', SIPDEV=devices)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse([c for c in calls if 'delete' in c or '_map_' in c], calls)
+
+    def test_failed_read_does_not_remove_devices(self):
+        result, calls = self.run_script('sync', FAIL_READ='mmpbxrvsipdev')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('uci:commit mmpbx', calls)
+        self.assertNotIn('mmpbxd:restart', calls)
+
+    def test_failed_sync_restores_custom_maps_before_retry(self):
+        result, calls = self.sync_with_good('good', HEALTH_SEQ='fail ok', SIMULATE_EDIT='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([c for c in calls if c.startswith('before:')], ['before:custom maps'] * 2)
+
+    def test_failed_sync_keeps_concurrent_mapping_save(self):
+        result, calls = self.sync_with_good('good', HEALTH_SEQ='fail ok', SIMULATE_EDIT='1', CONCURRENT='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([c for c in calls if c.startswith('before:')], ['before:custom maps', 'before:concurrent'])
+
+    def test_snapshot_failure_stops_before_changing_maps(self):
+        result, calls = self.run_script('sync', FAIL_CP='mmpbx-sipdev.')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('uci:commit mmpbx', calls)
+        self.assertNotIn('mmpbxd:restart', calls)
+
     def test_sync_removes_references_of_deleted_device(self):
         result, calls = self.run_script('sync', SIPDEV='mmpbxrvsipdev.sip_dev_0=device\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         deleted = {c.split()[-1] for c in calls if c.startswith('uci:-q delete')}
         self.assertEqual(deleted, {'mmpbx.sip_dev_1', 'mmpbx.internal_map_1'})
-        self.assertIn('uci:-q del_list mmpbx.incoming_map_1.device=sip_dev_1', calls)
-        self.assertNotIn('uci:-q del_list mmpbx.incoming_map_1.device=sip_dev_0', calls)
+        self.assertIn('uci:list mmpbx.incoming_map_1.device=fxs_dev_0 sip_dev_0', calls)
         restart = calls.index('mmpbxd:restart')
         self.assertLess(calls.index('uci:-q delete mmpbx.sip_dev_1'), restart)
         self.assertLess(calls.index('uci:commit mmpbx'), restart)
@@ -362,7 +395,7 @@ class MmpbxSipdevApply(unittest.TestCase):
         self.assertFalse((self.root / 'etc/config/mmpbxrvsipdev').exists())
         self.assertFalse((self.root / 'lib/mmpbx/libmmpbxrvsipdev.so').exists())
         self.assertIn('uci:set modgui.var.mmpbx_sipdev=0', calls)
-        self.assertEqual(calls[-1], 'log:-t mmpbx_sipdev rolled back: plugin did not register')
+        self.assertIn('log:-t mmpbx_sipdev rolled back: plugin did not register', calls)
 
     def test_sync_noop_when_disabled(self):
         result, calls = self.run_script('sync', SWITCH='0', SIPDEV='mmpbxrvsipdev.sip_dev_2=device\n')

@@ -324,6 +324,16 @@ ngx.print('\
       T"SIP extensions are not supported on this firmware: the required SIP libraries are missing or the kernel is not supported.",
       { alert = { class = "alert alert-error" } }))
   else
+    local platform = load_content({
+      board = "uci.env.rip.board_mnemonic",
+      firmware = "uci.env.var.friendly_sw_version_activebank",
+    })
+    local firmware = tostring(platform.firmware or "")
+    if platform.board ~= "VBNT-S" or not (firmware == "19.4.0969" or firmware:match("^19%.4%.0969[-_]")) then
+      ngx.print(ui_helper.createAlertBlock(
+        T"SIP extensions have only been tested on the DGA4132 with firmware 19.4.0969. Enabling them on other versions may interrupt phone service.",
+        { alert = { class = "alert alert-warning" } }))
+    end
     ngx.print('\
   <form class="form-horizontal" method="post" action="'); ngx.print( uri ); ngx.print('">\
 	<fieldset id="mmpbx-sipdevice-switch">\

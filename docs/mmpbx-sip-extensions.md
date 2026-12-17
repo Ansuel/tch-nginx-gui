@@ -10,7 +10,7 @@ The mod ships the Technicolor `mmpbxrvsipdev` plugin from firmware 16.3, convert
 
 The feature is tested only on a DGA4132 with firmware 19.4.0969.
 
-The SIP Device page shows the switch only when all of these are true. Otherwise it shows that the feature is not supported.
+Other models and firmware builds can still be enabled. The page warns when it cannot identify the tested combination, including when the operator uses a custom version string. The SIP Device page shows the switch only when all of these are true. Otherwise it shows that the feature is not supported.
 
 - The kernel is `4.1.52*`.
 - `/usr/lib/librv_b2b.so`, `/usr/lib/librv_sips.so` and `/usr/lib/librv_sip.so` exist.
@@ -38,7 +38,7 @@ Warning: every enable, disable and extension change restarts `mmpbxd`. The phone
 
 1. Enable the switch on the SIP Device page.
 2. Add a row in the extension table: user name, URI, name, password and enabled. An empty password field on edit keeps the stored password.
-3. Save. The script adds the extension to `mmpbx` and restarts `mmpbxd`. It also adds a default outgoing map on the first `sip_profile_*`. When no `sip_profile_*` exists, the script logs this and adds no outgoing map. The script runs the same check as for enable. If the check fails, the script puts the last good configuration back, writes the `mmpbx` references again and restarts `mmpbxd`. If that fails too, or if no good configuration exists, the script rolls back like a failed enable. The extension name is required.
+3. Save. The script adds the extension to `mmpbx` and restarts `mmpbxd`. It also adds a default outgoing map on the first `sip_profile_*`. When no `sip_profile_*` exists, the script logs this and adds no outgoing map. The script runs the same check as for enable. If the check fails, the script restores the last good extension configuration and the private copy of `mmpbx` taken just before updating the maps. If another save changed `mmpbx` during the restart, the script keeps the newer maps instead. It then reconciles the device references with Lua UCI and restarts `mmpbxd`. The temporary copy is removed when the script exits. If that fails too, or if no good configuration exists, the script rolls back like a failed enable. The extension name is required.
 4. Register the SIP client with the modem LAN address, the registrar port, the user name and the password. The server settings (port, domain, TCP support and keepalives) are on the same page. The trace level goes from 0 to 4 and defaults to 2. Levels 3 and 4 write every SIP message to the system log, so use them only to debug.
 5. On the Incoming Maps table of the In/Out Mapping page, add the extension to the incoming map of a profile if it must ring on incoming calls.
 
