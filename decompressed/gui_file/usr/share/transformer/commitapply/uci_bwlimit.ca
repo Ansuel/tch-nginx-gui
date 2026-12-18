@@ -1,0 +1,1 @@
+^bwlimit /bin/sh /usr/share/transformer/scripts/bwlimit.sh apply

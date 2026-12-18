@@ -143,6 +143,28 @@ create_symlink() {
 	fi
 }
 
+create_wifiledsync_symlink() {
+	chmod 755 /etc/init.d/wifiledsync
+	if [ ! -f /etc/rc.d/S99wifiledsync ]; then
+		/etc/init.d/wifiledsync enable
+	fi
+}
+
+setup_bwlimit() {
+	if [ ! -f /etc/config/bwlimit ]; then
+		touch /etc/config/bwlimit
+		uci set bwlimit.config=bwlimit
+		uci set bwlimit.config.enabled='0'
+		uci set bwlimit.config.disable_fastcache='1'
+		uci set bwlimit.config.lan_if='br-lan'
+		uci commit bwlimit
+	fi
+	chmod 755 /etc/init.d/bwlimit /usr/share/transformer/scripts/bwlimit.sh
+	if [ ! -f /etc/rc.d/S100bwlimit ]; then
+		/etc/init.d/bwlimit enable
+	fi
+}
+
 device_type="$(uci get -q env.var.prod_friendly_name)"
 
 check_upgrade_shit #this if old script are present to fix sysupgrade
@@ -154,3 +176,5 @@ update_checkver_upgrade_script #This clean old script
 checkver_cron
 remove_christmas_cron
 create_symlink
+create_wifiledsync_symlink
+setup_bwlimit
