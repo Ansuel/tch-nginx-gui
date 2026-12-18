@@ -411,11 +411,6 @@ end
 ');  ngx.print( ui_helper.createFooter() ); ngx.print('\
 \
 <script>\
-  var id = window.setTimeout(function() {}, 0);\
-  while (id--) {\
-    window.clearTimeout(id);\
-  }\
-\
   function du_bitrate(b) {\
     b = Number(b) * 8;\
     if (!isFinite(b)) { b = 0; }\
@@ -486,5 +481,10 @@ end
   });\
   syncBoxes();\
   if ($("#datausage_monitor_enabled").val() == "1") { startDatausageMonitor(); }\
+    $(document).off("hidden.datausage").on("hidden.datausage", ".modal", function(e) {\
+    if (!$(e.target).hasClass("modal")) { return; }\
+    $(document).off("hidden.datausage");\
+    stopDatausageMonitor();\
+  });\
 </script>\
 ');
