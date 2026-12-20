@@ -12,6 +12,15 @@ function M.mac(value)
   return plain(value):upper():gsub("%-", ":")
 end
 
+-- Local wireless RPC rates are Kbit/s; MultiAP station TLVs report Mbit/s.
+function M.speed_mbps(station)
+  if type(station) ~= "table" then return nil end
+  local rate = tonumber(station.tx_phy_rate)
+  if rate and rate >= 0 then return rate / 1000 end
+  rate = tonumber(station.dl_mac_rate)
+  if rate and rate >= 0 then return rate end
+end
+
 function M.image(model, fallback)
   local name = model_helper.gateway_image(plain(model), "png")
   if name then return name, true end

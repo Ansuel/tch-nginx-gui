@@ -75,8 +75,7 @@ local function add_client(parent, address, kind, station)
   local name = host and plain(host[1]) or ""
   local client = {type="host", name=name ~= "" and name or plain(address), macAddr=plain(address),
     ipAddress=host and plain(host[3]) or "",connectionType=kind}
-  local rate = station and tonumber(station.tx_phy_rate or station.dl_mac_rate)
-  if rate then client.speed = rate / 1000 end
+  client.speed = topology.speed_mbps(station)
   parent.clients[#parent.clients + 1], seen[key] = client, true
 end
 for _, agent in ipairs(agents) do

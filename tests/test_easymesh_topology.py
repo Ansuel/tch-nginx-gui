@@ -154,6 +154,12 @@ end
 visit(roots)
 for _,n in ipairs(nodes) do assert(seen[n.macAddr] and n.children==nil) end
 assert(t.mac('aa-bb')=='AA:BB')
+assert(t.speed_mbps({tx_phy_rate='866700'})==866.7)
+assert(t.speed_mbps({dl_mac_rate='866'})==866)
+assert(t.speed_mbps({tx_phy_rate='',dl_mac_rate='866'})==866)
+assert(t.speed_mbps({tx_phy_rate='-1',dl_mac_rate='866'})==866)
+assert(t.speed_mbps({dl_mac_rate='invalid'})==nil)
+assert(t.speed_mbps(nil)==nil)
 ''')
 
     def test_legacy_inventory_render_and_missing_optional_services(self):
@@ -187,6 +193,9 @@ package.preload.datamodel=function()return {
     backhaul_interface_type='Ethernet',eth_clients='00:11:22:33:44:55',
     radio_sta_list='00:11:22:33:44:55'}}
   end
+  if path=='rpc.multiap.sta.' then
+   return {{mac='00:11:22:33:44:55',assoc_agent_mac='bb',dl_mac_rate='866'}}
+  end
   if path=='rpc.multiap.eth.' then
    if not optional then error('optional Ethernet inventory absent') end
    return {{MacAddress='00:11:22:33:44:66'},{MacAddress='00:11:22:33:44:55'},{MacAddress='bb'}}
@@ -207,6 +216,7 @@ assert(html:find('&lt;Gateway>',1,true) and not html:find('<Gateway>',1,true))
 assert(html:find('DGA4132',1,true) and html:find('Controller',1,true))
 assert(html:find('&lt;Booster>',1,true))
 assert(html:find('00:11:22:33:44:66',1,true))
+assert(html:find('866 Mbps',1,true) and not html:find('0.866 Mbps',1,true))
 local _,count=html:gsub('00:11:22:33:44:55','')
 assert(count==2) -- one node: fallback name and MAC, not duplicate associations
 assert(not html:find('src="img/',1,true))
