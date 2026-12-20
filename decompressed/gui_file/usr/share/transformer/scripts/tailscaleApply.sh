@@ -26,6 +26,7 @@ remove_network() {
   uci -q delete firewall.modgui_tailscale_to_wan
   uci -q delete firewall.modgui_lan_to_tailscale
   uci -q delete firewall.modgui_tailscale_zone
+  uci -q delete network.modgui_tailscale_return
   uci -q delete network.modgui_tailscale
   uci commit firewall
   uci commit network
@@ -34,6 +35,7 @@ remove_network() {
 }
 
 configure_network() {
+  uci -q delete network.modgui_tailscale_return
   uci -q delete network.modgui_tailscale
   uci set network.modgui_tailscale=interface
   uci set network.modgui_tailscale.proto='none'
@@ -70,6 +72,16 @@ configure_network() {
     uci set firewall.modgui_tailscale_to_wan=forwarding
     uci set firewall.modgui_tailscale_to_wan.src='tailscale'
     uci set firewall.modgui_tailscale_to_wan.dest='wan'
+
+    # Technicolor checks main for WAN replies before Tailscale table 52.
+    # Let netifd track the tunnel and prefer existing lower-metric routes.
+    if [ "$connect" = "1" ]; then
+      uci set network.modgui_tailscale_return=route &&
+      uci set network.modgui_tailscale_return.interface='modgui_tailscale' &&
+      uci set network.modgui_tailscale_return.target='100.64.0.0' &&
+      uci set network.modgui_tailscale_return.netmask='255.192.0.0' &&
+      uci set network.modgui_tailscale_return.metric='1024' || return 1
+    fi
   fi
 
   uci -q delete firewall.modgui_lan_to_tailscale
