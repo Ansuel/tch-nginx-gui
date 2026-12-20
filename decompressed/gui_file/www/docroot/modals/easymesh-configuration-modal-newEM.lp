@@ -154,11 +154,15 @@ if mesh.handle_card_toggle() then return end
   end
 
   local tod_rule = false
-  for k,v in ipairs(proxy.getPN("uci.tod.timer.", true)) do
+  for _, v in ipairs(proxy.getPN("uci.tod.timer.", true) or {}) do
     local key = match(v.path, "%@%l+(%w+)")
-    local ssid = proxy.get("uci.tod.ap.@ap"..key..".ssid") and proxy.get("uci.tod.ap.@ap"..key..".ssid")[1].value
-    if ssid == "all" and proxy.get("uci.tod.action.@action"..key..".enabled")[1].value == "0" then
-      tod_rule = true
+    if key then
+      local ssid = proxy.get("uci.tod.ap.@ap"..key..".ssid")
+      local enabled = proxy.get("uci.tod.action.@action"..key..".enabled")
+      if ssid and ssid[1] and ssid[1].value == "all"
+         and enabled and enabled[1] and enabled[1].value == "0" then
+        tod_rule = true
+      end
     end
   end
 

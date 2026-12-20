@@ -42,13 +42,10 @@ if session:hasAccess("/modals/datausage.lp") then
     ngx.print('\
 \
   <div class="span3" id="datausage-card">\
-    <div class="smallcard">\
+    <style>#datausage-card .card_bg:after{transform:rotate(90deg);}</style>\
+    <div class="smallcard" data-aos="zoom-in" data-aos-anchor-placement="center-bottom" data-aos-easing="ease-in-back">\
       ');  ngx.print( ui_helper.createCardHeader(T"Data Usage", "modals/datausage.lp") ); ngx.print('\
-      ');  if post_helper.isFeatureEnabled("noCardBackgroundIcons", role) then   ngx.print('\
-      <div class="content">\
-      ');  else   ngx.print('\
-      <div class="content card_bg" data-bg-text="&#xf080;">\
-      ');  end   ngx.print('\
+      <div class="content card_bg" data-bg-text="&#xf362;">\
         <p class="subinfos">\
           ');  if datausage_enabled then  ngx.print('\
             ');  ngx.print( ui_helper.createSimpleLight(datausage_enabled_val, datausage_enabled_map[datausage_enabled_val], datausage_attributes)); ngx.print('\
@@ -81,7 +78,7 @@ $(function () {
             upload.text(get_bitrate(rates[1]));
         });
     }
-    modgui.createAjaxUpdateCard("datausage-card", null, "DataUsageCardInterval", 3000, refresh);
+    modgui.createAjaxUpdateCard("datausage-card", null, "DataUsageCardInterval", 1000, refresh);
 });
 </script>
 ]=])

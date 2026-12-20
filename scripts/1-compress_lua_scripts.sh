@@ -1,6 +1,5 @@
 #!/bin/bash
 set -eo pipefail
-pids=()
 
 TYPE="$(cat type)"
 if [ "$TYPE" != "STABLE" ] && [ "$TYPE" != "PREVIEW" ]; then
@@ -8,53 +7,52 @@ if [ "$TYPE" != "STABLE" ] && [ "$TYPE" != "PREVIEW" ]; then
 fi
 
 pretranslated_string="--pretranslated: do not change this file"
+MAX_JOBS=$(nproc 2>/dev/null || echo 4)
 
 minify_lua() {
-	compressed=0
-	append_pretraslate=0
-	if grep -q "$1" -e "$pretranslated_string"; then
+	local target="$1"
+	local compressed=0
+	local append_pretraslate=0
+
+	if grep -q "$target" -e "$pretranslated_string"; then
 		append_pretraslate=1
 	fi
-	echo "Minying $file | Pretranslated:"$append_pretraslate
+	echo "Minying $target | Pretranslated: $append_pretraslate"
 	
-	if ! luasrcdiet --maximum --quiet "$1" -o "$1".min; then 
-		echo "Minify error for $1"
+	if ! luasrcdiet --maximum --quiet "$target" -o "$target".min; then 
+		echo "Minify error for $target"
 		return 1
 	fi
 
-	if [ $append_pretraslate = 1 ]; then
-		sed -i '1s/^/'"$pretranslated_string"'\n/' "$1".min
+	if [ "$append_pretraslate" = 1 ]; then
+		sed -i '1s/^/'"$pretranslated_string"'\n/' "$target".min
 	fi
 	# Remove any comments in the form "code // comment" or "^//" (line start + comment all line)
-	perl -i -pe 's/(^[\s\t]*|[\s\t]+)\/\/.*\n//g' "$1".min
+	perl -i -pe 's/(^[\s\t]*|[\s\t]+)\/\/.*\n//g' "$target".min
 	# Remove any new line escaped and reduce html code to one line
-	perl -i -pe 's/\\\n[\s\t]*//g' "$1".min
-	chmod "$(stat -c "%a" "$1")" "$1".min
-	compressed=$(($(stat --printf="%s" "$1")-$(stat --printf="%s" "$1".min)))
-	echo "File $1 minified for $compressed byte"
+	perl -i -pe 's/\\\n[\s\t]*//g' "$target".min
+	chmod "$(stat -c "%a" "$target")" "$target".min
+	compressed=$(($(stat --printf="%s" "$target")-$(stat --printf="%s" "$target".min)))
+	echo "File $target minified for $compressed byte"
 
-	if [ -f "$file".min ]; then
-		echo "Moving $( echo "$file".min | sed 's|.*/||' ) to $( echo "$file" | sed 's|.*/||' )"
-		rm "$file"
-		mv "$file".min "$file"
+	if [ -f "$target".min ]; then
+		echo "Moving $(basename "$target".min) to $(basename "$target")"
+		rm "$target"
+		mv "$target".min "$target"
 	fi
 }
 
 parse_files() {
-	find "$1"_files ! -name "$(printf "*\n*")" -name "*.$1" -type f > "$1"_files_list
-	while IFS= read -r file; do
+	while IFS= read -r -d '' file; do
+		while [ "$(jobs -rp | wc -l)" -ge "$MAX_JOBS" ]; do
+			wait -n || exit 1
+		done
 		minify_lua "$file" &
-		pids+=("$!")
-	done < "$1"_files_list
-	rm "$1"_files_list
+	done < <(find "$1"_files -name "*.$1" -type f -print0)
 }
 
 parse_files lua
 parse_files lp
 parse_files map
 
-failed=0
-for pid in "${pids[@]}"; do
-	wait "$pid" || failed=1
-done
-exit "$failed"
+wait
